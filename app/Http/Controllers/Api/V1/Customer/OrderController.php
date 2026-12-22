@@ -1,0 +1,131 @@
+<?php
+
+namespace App\Http\Controllers\Api\V1\Customer;
+
+use App\Http\Controllers\Controller;
+use App\Http\Resources\OrderResource;
+use App\Models\{FoodProduct, Merchant, Order, Payment, Rating, Tariff};
+use App\Support\OpenHours;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
+
+class OrderController extends Controller
+{
+    private const WITH = ['merchant', 'driverProfile.user', 'driverProfile.vehicles', 'items', 'payments', 'statusHistories', 'rating'];
+
+    public function index(Request $request)
+    {
+        $orders = Order::where('user_id', $request->user()->id)
+            ->with(['merchant', 'driverProfile.user', 'driverProfile.vehicles'])
+            ->when($request->query('status'), fn ($q, $v) => $q->where('status', $v))
+            ->latest('id')->paginate(15);
+
+        return OrderResource::collection($orders);
+    }
+
+    public function show(Request $request, Order $order): OrderResource
+    {
+        return new OrderResource($this->milik($request, $order)->load(self::WITH));
+    }
+
+    public function store(Request $request)
+    {
+        $data = $request->validate([
+            'merchant_id' => ['required', 'integer', 'exists:merchants,id'],
+            'delivery_address' => ['required', 'string', 'max:500'],
+            'distance_km' => ['required', 'numeric', 'min:0.1', 'max:100'],
+            'notes' => ['nullable', 'string', 'max:500'],
+            'payment_method' => ['required', Rule::in(array_keys(Payment::METHOD))],
+            'items' => ['required', 'array', 'min:1', 'max:30'],
+            'items.*.food_product_id' => ['required', 'integer', 'distinct'],
+            'items.*.quantity' => ['required', 'integer', 'min:1', 'max:50'],
+        ]);
+
+        $merchant = Merchant::findOrFail($data['merchant_id']);
+        abort_unless($merchant->is_active && OpenHours::isOpen($merchant->opens_at, $merchant->closes_at), 422, 'Mitra sedang tutup.');
+        abort_unless(Tariff::current(), 503, 'Tarif ongkir belum diatur.');
+
+        // Hanya menu milik mitra tersebut yang masih tersedia; harga selalu diambil dari server.
+        $ids = collect($data['items'])->pluck('food_product_id');
+        $products = FoodProduct::where('merchant_id', $merchant->id)->where('is_available', true)->whereIn('id', $ids)->get()->keyBy('id');
+        abort_unless($products->count() === $ids->count(), 422, 'Ada menu yang tidak tersedia atau bukan milik mitra ini.');
+
+        $order = DB::transaction(function () use ($request, $data, $merchant, $products) {
+            $order = Order::create([
+                'user_id' => $request->user()->id,
+                'merchant_id' => $merchant->id,
+                'delivery_address' => $data['delivery_address'],
+                'distance_km' => $data['distance_km'],
+                'notes' => $data['notes'] ?? null,
+                'status' => 'menunggu',
+            ]);
+            foreach ($data['items'] as $row) {
+                $p = $products[$row['food_product_id']];
+                $order->items()->create(['food_product_id' => $p->id, 'name' => $p->name, 'price' => $p->price, 'quantity' => $row['quantity']]);
+            }
+            $order->recalculate();
+            $order->payments()->create(['method' => $data['payment_method'], 'amount' => $order->total, 'status' => 'belum_bayar']);
+
+            return $order;
+        });
+
+        return (new OrderResource($order->load(self::WITH)))->response()->setStatusCode(201);
+    }
+
+    /** Pesanan hanya bisa dibatalkan selama masih "menunggu" (belum diambil driver). */
+    public function cancel(Request $request, Order $order): OrderResource
+    {
+        $this->milik($request, $order);
+        abort_unless($order->status === 'menunggu', 422, 'Pesanan sudah diproses dan tidak bisa dibatalkan.');
+
+        DB::transaction(function () use ($order) {
+            $order->update(['status' => 'batal']);
+            $order->payments()->where('status', 'belum_bayar')->update(['status' => 'gagal']);
+        });
+
+        return new OrderResource($order->load(self::WITH));
+    }
+
+    /** Catat pembayaran non-tunai (nomor referensi/bukti). Konfirmasi lunas dilakukan admin. */
+    public function pay(Request $request, Order $order): OrderResource
+    {
+        $this->milik($request, $order);
+        $data = $request->validate([
+            'method' => ['required', Rule::in(array_keys(Payment::METHOD))],
+            'reference' => ['nullable', 'string', 'max:100'],
+        ]);
+        abort_if($order->status === 'batal', 422, 'Pesanan sudah dibatalkan.');
+        abort_if($order->paid_amount >= $order->total, 422, 'Pesanan sudah lunas.');
+
+        $order->payments()->where('status', 'belum_bayar')->update(['status' => 'gagal']); // ganti metode = percobaan lama gugur
+        $order->payments()->create(['method' => $data['method'], 'amount' => $order->total, 'status' => 'belum_bayar', 'reference' => $data['reference'] ?? null]);
+
+        return new OrderResource($order->load(self::WITH));
+    }
+
+    public function rate(Request $request, Order $order)
+    {
+        $this->milik($request, $order);
+        $data = $request->validate(['score' => ['required', 'integer', 'between:1,5'], 'comment' => ['nullable', 'string', 'max:500']]);
+        abort_unless($order->status === 'selesai' && $order->driver_profile_id, 422, 'Hanya pesanan selesai yang bisa dinilai.');
+        abort_if($order->rating()->exists(), 409, 'Pesanan ini sudah dinilai.');
+
+        $order->rating()->create([
+            'user_id' => $request->user()->id,
+            'driver_profile_id' => $order->driver_profile_id,
+            'score' => $data['score'],
+            'comment' => $data['comment'] ?? null,
+        ]);
+
+        return (new OrderResource($order->load(self::WITH)))->response()->setStatusCode(201);
+    }
+
+    /** Pelanggan hanya boleh mengakses pesanannya sendiri (404 agar tidak membocorkan kode lain). */
+    private function milik(Request $request, Order $order): Order
+    {
+        abort_unless($order->user_id === $request->user()->id, 404);
+
+        return $order;
+    }
+}
