@@ -22,13 +22,30 @@ class MenuTerlarisWidget extends BaseWidget
                     ->join('orders', 'orders.id', '=', 'order_items.order_id')
                     ->where('orders.status', 'selesai')
             )
-                ->groupBy('order_items.food_product_id', 'order_items.name')
-                ->selectRaw('MIN(order_items.id) as id, order_items.name, SUM(order_items.quantity) as terjual, SUM(order_items.quantity * order_items.price) as omzet')
-                ->orderByDesc('terjual')->limit(5))
+                ->groupBy(
+                    'order_items.food_product_id',
+                    'order_items.name'
+                )
+                ->selectRaw('
+                    MIN(order_items.id) as id,
+                    order_items.name,
+                    SUM(order_items.quantity) as terjual,
+                    SUM(order_items.quantity * order_items.price) as omzet
+                ')
+                ->orderByDesc('terjual')
+                ->limit(5)
+            )
+            ->defaultKeySort(false)
             ->columns([
-                TextColumn::make('name')->label('Menu'),
-                TextColumn::make('terjual')->label('Terjual'),
-                TextColumn::make('omzet')->money('IDR', locale: 'id'),
+                TextColumn::make('name')
+                    ->label('Menu'),
+
+                TextColumn::make('terjual')
+                    ->label('Terjual'),
+
+                TextColumn::make('omzet')
+                    ->label('Omzet')
+                    ->money('IDR', locale: 'id'),
             ])
             ->paginated(false);
     }
