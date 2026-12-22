@@ -13,7 +13,6 @@ class MitraTerlarisWidget extends BaseWidget
     use MemakaiFilterDashboard;
 
     protected static ?string $heading = '5 mitra terlaris';
-
     protected int|string|array $columnSpan = 'full';
 
     public function table(Table $table): Table
