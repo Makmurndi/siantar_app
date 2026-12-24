@@ -5,6 +5,8 @@ use App\Http\Controllers\Api\V1\CatalogController;
 use App\Http\Controllers\Api\V1\Customer\OrderController as CustomerOrder;
 use App\Http\Controllers\Api\V1\Driver\OrderController as DriverOrder;
 use App\Http\Controllers\Api\V1\Driver\ProfileController as DriverProfile;
+use App\Http\Controllers\Api\V1\Customer\RideOrderController as CustomerRideOrder;
+use App\Http\Controllers\Api\V1\Driver\RideOrderController as DriverRideOrder;
 use Illuminate\Support\Facades\Route;
 
 // Semua URL diawali /api  ->  contoh: POST /api/v1/auth/login
@@ -32,6 +34,10 @@ Route::prefix('v1')->group(function () {
             Route::post('orders/{order:code}/cancel', [CustomerOrder::class, 'cancel']);
             Route::post('orders/{order:code}/payments', [CustomerOrder::class, 'pay']);
             Route::post('orders/{order:code}/rating', [CustomerOrder::class, 'rate']);
+            Route::get('rides', [CustomerRideOrder::class, 'index']);
+            Route::get('rides/estimate', [CustomerRideOrder::class, 'estimate']);
+            Route::post('rides', [CustomerRideOrder::class, 'store']);
+            Route::post('rides/{rideOrder}/cancel', [CustomerRideOrder::class, 'cancel']);
         });
 
         // ---- Aplikasi driver ----
@@ -45,6 +51,10 @@ Route::prefix('v1')->group(function () {
             Route::get('orders/{order:code}', [DriverOrder::class, 'show']);
             Route::post('orders/{order:code}/accept', [DriverOrder::class, 'accept']);
             Route::post('orders/{order:code}/status', [DriverOrder::class, 'updateStatus']);
+            Route::get('rides/available', [DriverRideOrder::class, 'available']);
+            Route::get('rides', [DriverRideOrder::class, 'mine']);
+            Route::post('rides/{rideOrder}/accept', [DriverRideOrder::class, 'accept']);
+            Route::post('rides/{rideOrder}/status', [DriverRideOrder::class, 'updateStatus']);
         });
     });
 });
