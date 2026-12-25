@@ -5,9 +5,11 @@ namespace App\Http\Controllers\Api\V1\Driver;
 use App\Http\Controllers\Controller;
 use App\Models\RideOrder;
 use App\Models\RideOrderOffer;
+use App\Models\RideTariff;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
+use App\Models\RideDriverLocation;
 
 class RideOrderController extends Controller
 {
@@ -129,7 +131,6 @@ class RideOrderController extends Controller
                 'status' => 'mengantar',
             ]);
 
-            // Batalkan tawaran lain untuk pesanan yang sama.
             RideOrderOffer::where('ride_order_id', $order->id)
                 ->where('id', '!=', $lockedOffer->id)
                 ->where('status', 'pending')
@@ -154,6 +155,72 @@ class RideOrderController extends Controller
     /**
      * Driver menolak tawaran.
      */
+    /**
+ * Driver mengirim lokasi GPS terbaru.
+ */
+    public function updateLocation(Request $request, RideOrder $rideOrder)
+    {
+        $profile = $request->user()->driverProfile;
+
+        abort_unless(
+            $profile && $profile->is_active,
+            403,
+            'Profil driver tidak aktif atau tidak ditemukan.'
+        );
+
+        abort_unless(
+            (int) $rideOrder->driver_profile_id === (int) $profile->id,
+            404,
+            'Pesanan bukan milik driver ini.'
+        );
+
+        abort_unless(
+            in_array($rideOrder->status, [
+                'diterima',
+                'menuju_penjemputan',
+                'perjalanan',
+            ], true),
+            422,
+            'Lokasi hanya dapat dikirim selama perjalanan aktif.'
+        );
+
+        $data = $request->validate([
+            'latitude' => [
+                'required',
+                'numeric',
+                'between:-90,90',
+            ],
+            'longitude' => [
+                'required',
+                'numeric',
+                'between:-180,180',
+            ],
+            'accuracy' => [
+                'nullable',
+                'numeric',
+                'min:0',
+                'max:10000',
+            ],
+        ]);
+
+        $location = RideDriverLocation::updateOrCreate(
+            [
+                'driver_profile_id' => $profile->id,
+            ],
+            [
+                'ride_order_id' => $rideOrder->id,
+                'latitude' => $data['latitude'],
+                'longitude' => $data['longitude'],
+                'accuracy' => $data['accuracy'] ?? null,
+                'recorded_at' => now(),
+            ]
+        );
+
+        return response()->json([
+            'message' => 'Lokasi driver berhasil diperbarui.',
+            'data' => $location,
+        ]);
+    }
     public function rejectOffer(Request $request, RideOrderOffer $offer)
     {
         $profile = $request->user()->driverProfile;
@@ -332,6 +399,88 @@ class RideOrderController extends Controller
                 'customer',
                 'driverProfile.user',
             ]),
+        ]);
+    }
+
+    /**
+     * Driver memilih tarif Hujan.
+     *
+     * Hanya dapat dilakukan oleh driver yang ditugaskan
+     * dan sebelum perjalanan berstatus "perjalanan".
+     */
+    public function selectRainTariff(
+        Request $request,
+        RideOrder $rideOrder
+    ) {
+        $profile = $request->user()->driverProfile;
+
+        abort_unless(
+            $profile && $profile->is_active,
+            403,
+            'Profil driver tidak aktif atau tidak ditemukan.'
+        );
+
+        $result = DB::transaction(function () use (
+            $profile,
+            $rideOrder
+        ) {
+            $order = RideOrder::whereKey($rideOrder->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            abort_unless(
+                (int) $order->driver_profile_id === (int) $profile->id,
+                404,
+                'Pesanan bukan milik driver ini.'
+            );
+
+            abort_unless(
+                in_array($order->status, [
+                    'diterima',
+                    'menuju_penjemputan',
+                ], true),
+                422,
+                'Tarif Hujan hanya dapat dipilih sebelum perjalanan dimulai.'
+            );
+
+            $tariff = RideTariff::query()
+                ->where('service_type', $order->service_type)
+                ->where('category', 'hujan')
+                ->lockForUpdate()
+                ->first();
+
+            abort_unless(
+                $tariff,
+                422,
+                'Tarif Hujan untuk kendaraan ini belum tersedia.'
+            );
+
+            abort_if(
+                $tariff->rate_per_km <= 0,
+                422,
+                'Harga tarif Hujan belum diatur oleh admin.'
+            );
+
+            $fare = $tariff->calculate((float) $order->distance_km);
+
+            $order->update([
+                'ride_tariff_id' => $tariff->id,
+                'tariff_name' => $tariff->display_name,
+                'tariff_category' => 'hujan',
+                'rate_per_km' => $tariff->rate_per_km,
+                'tariff_selected_at' => now(),
+                'fare' => $fare,
+            ]);
+
+            return $order->fresh([
+                'customer',
+                'driverProfile.user',
+            ]);
+        });
+
+        return response()->json([
+            'message' => 'Tarif Hujan berhasil dipilih. Ongkos perjalanan telah diperbarui.',
+            'data' => $result,
         ]);
     }
 

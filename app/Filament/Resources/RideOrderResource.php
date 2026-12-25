@@ -72,10 +72,93 @@ class RideOrderResource extends Resource
         return $schema->components([]);
     }
 
+    /**
+     * Klik dua kali pada kolom tabel untuk membuka popup Detail.
+     */
+    private static function doubleClickAttributes(RideOrder $record): array
+    {
+        return [
+            'x-on:dblclick.stop' =>
+                '$wire.mountTableAction(\'detail\', \'' . $record->getKey() . '\')',
+            'class' => 'cursor-pointer select-none',
+            'title' => 'Klik dua kali untuk melihat detail pesanan',
+        ];
+    }
+
+    /**
+     * Status yang masih dapat dibatalkan oleh admin.
+     */
+    private static function canCancel(RideOrder $record): bool
+    {
+        return in_array($record->status, [
+            'menunggu',
+            'diterima',
+            'menuju_penjemputan',
+            'perjalanan',
+        ], true);
+    }
+
+    /**
+     * Proses pembatalan pesanan.
+     */
+    private static function cancelOrder(RideOrder $record): void
+    {
+        DB::transaction(function () use ($record): void {
+
+            $order = RideOrder::query()
+                ->whereKey($record->getKey())
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if (! self::canCancel($order)) {
+                throw new \RuntimeException(
+                    'Pesanan ini sudah tidak dapat dibatalkan.'
+                );
+            }
+
+            // Kembalikan status driver jika sedang bertugas.
+            if ($order->driver_profile_id) {
+                $driver = DriverProfile::query()
+                    ->whereKey($order->driver_profile_id)
+                    ->lockForUpdate()
+                    ->first();
+
+                if ($driver && $driver->status === 'mengantar') {
+                    $driver->update([
+                        'status' => 'tersedia',
+                    ]);
+                }
+            }
+
+            // Batalkan tawaran driver yang masih aktif.
+            $order->offers()
+                ->whereIn('status', ['pending', 'accepted'])
+                ->update([
+                    'status' => 'cancelled',
+                    'updated_at' => now(),
+                ]);
+
+            // Ubah status pesanan.
+            $order->update([
+                'status' => 'dibatalkan',
+            ]);
+        }, 3);
+
+        Notification::make()
+            ->title('Pesanan berhasil dibatalkan')
+            ->body('Pesanan telah dibatalkan.')
+            ->success()
+            ->send();
+    }
+
     public static function table(Table $table): Table
     {
         return $table
             ->defaultSort('created_at', 'desc')
+
+            // REFRESH OTOMATIS SETIAP 3 DETIK
+            ->poll('3s')
+
             ->columns([
 
                 TextColumn::make('code')
@@ -87,14 +170,20 @@ class RideOrderResource extends Resource
                     ->description(fn (RideOrder $record) =>
                         $record->created_at?->format('d M Y, H:i')
                     )
-                    ->width('160px'),
+                    ->width('160px')
+                    ->extraAttributes(fn (RideOrder $record) =>
+                        self::doubleClickAttributes($record)
+                    ),
 
                 TextColumn::make('customer.name')
                     ->label('Pelanggan')
                     ->searchable()
                     ->placeholder('-')
                     ->weight('medium')
-                    ->size('sm'),
+                    ->size('sm')
+                    ->extraAttributes(fn (RideOrder $record) =>
+                        self::doubleClickAttributes($record)
+                    ),
 
                 TextColumn::make('service_type')
                     ->label('Layanan')
@@ -104,6 +193,9 @@ class RideOrderResource extends Resource
                     )
                     ->color(fn ($state) =>
                         $state === 'motor' ? 'info' : 'success'
+                    )
+                    ->extraAttributes(fn (RideOrder $record) =>
+                        self::doubleClickAttributes($record)
                     ),
 
                 TextColumn::make('driverProfile.user.name')
@@ -111,13 +203,19 @@ class RideOrderResource extends Resource
                     ->placeholder('Belum ditugaskan')
                     ->searchable()
                     ->size('sm')
-                    ->wrap(),
+                    ->wrap()
+                    ->extraAttributes(fn (RideOrder $record) =>
+                        self::doubleClickAttributes($record)
+                    ),
 
                 TextColumn::make('fare')
                     ->label('Tarif')
                     ->money('IDR', locale: 'id')
                     ->weight('semibold')
-                    ->size('sm'),
+                    ->size('sm')
+                    ->extraAttributes(fn (RideOrder $record) =>
+                        self::doubleClickAttributes($record)
+                    ),
 
                 TextColumn::make('status')
                     ->label('Status')
@@ -137,9 +235,12 @@ class RideOrderResource extends Resource
                         'batal', 'dibatalkan', 'gagal' => 'danger',
                         'menunggu' => 'warning',
                         default => 'info',
-                    }),
-
+                    })
+                    ->extraAttributes(fn (RideOrder $record) =>
+                        self::doubleClickAttributes($record)
+                    ),
             ])
+
             ->filters([
                 SelectFilter::make('service_type')
                     ->label('Jenis Layanan')
@@ -156,16 +257,23 @@ class RideOrderResource extends Resource
                         'menuju_penjemputan' => 'Menuju Penjemputan',
                         'perjalanan' => 'Dalam Perjalanan',
                         'selesai' => 'Selesai',
-                        'batal' => 'Dibatalkan',
+                        'dibatalkan' => 'Dibatalkan',
                         'gagal' => 'Gagal',
                     ]),
             ])
+
             ->recordActions([
+
+                /*
+                 * POPUP DETAIL PESANAN
+                 */
                 Action::make('detail')
                     ->label('Detail')
                     ->icon('heroicon-o-eye')
                     ->color('primary')
                     ->size('sm')
+                    ->button()
+
                     ->modalHeading(fn (RideOrder $record) =>
                         'Detail Pesanan ' . $record->code
                     )
@@ -175,100 +283,123 @@ class RideOrderResource extends Resource
                     ->modalIcon('heroicon-o-clipboard-document-list')
                     ->modalWidth('3xl')
                     ->modalCancelActionLabel('Tutup')
-                    ->modalSubmitAction(fn (Action $action, RideOrder $record) =>
-                        $action
+
+                    /*
+                     * Tombol utama popup untuk penugasan manual.
+                     */
+                    ->modalSubmitAction(
+                        fn (Action $action, RideOrder $record) => $action
                             ->label('Kirim Tawaran Driver')
                             ->icon('heroicon-o-paper-airplane')
                             ->color('success')
                             ->visible(self::canManuallyAssign($record))
                     )
+
+                    /*
+                     * Tombol Batal Pesanan berada di footer popup Detail.
+                     */
+                    ->extraModalFooterActions([
+
+                        Action::make('cancelOrder')
+                            ->label('Batal Pesanan')
+                            ->icon('heroicon-o-x-circle')
+                            ->color('danger')
+                            ->visible(fn (RideOrder $record) =>
+                                self::canCancel($record)
+                            )
+                            ->requiresConfirmation()
+                            ->modalHeading('Batalkan Pesanan?')
+                            ->modalDescription(
+                                'Apakah kamu yakin ingin membatalkan pesanan ini? Tawaran driver terkait juga akan dibatalkan.'
+                            )
+                            ->modalSubmitActionLabel('Ya, Batalkan')
+                            ->modalCancelActionLabel('Kembali')
+                            ->action(function (RideOrder $record): void {
+                                self::cancelOrder($record);
+                            }),
+
+                    ])
+
                     ->schema([
 
-                        // INFORMASI PESANAN
                         Section::make('Informasi Pesanan')
                             ->description('Ringkasan informasi perjalanan.')
                             ->icon('heroicon-o-document-text')
                             ->compact()
                             ->schema([
-                                Grid::make(2)
-                                    ->schema([
+                                Grid::make(2)->schema([
 
-                                        TextEntry::make('code')
-                                            ->label('Kode Pesanan')
-                                            ->copyable()
-                                            ->weight('bold')
-                                            ->size('sm'),
+                                    TextEntry::make('code')
+                                        ->label('Kode Pesanan')
+                                        ->copyable()
+                                        ->weight('bold')
+                                        ->size('sm'),
 
-                                        TextEntry::make('created_at')
-                                            ->label('Waktu Pemesanan')
-                                            ->dateTime('d M Y, H:i')
-                                            ->size('sm'),
+                                    TextEntry::make('created_at')
+                                        ->label('Waktu Pemesanan')
+                                        ->dateTime('d M Y, H:i')
+                                        ->size('sm'),
 
-                                        TextEntry::make('service_type')
-                                            ->label('Jenis Layanan')
-                                            ->badge()
-                                            ->formatStateUsing(fn ($state) =>
-                                                $state === 'motor' ? 'Motor' : 'Mobil'
-                                            )
-                                            ->color(fn ($state) =>
-                                                $state === 'motor' ? 'info' : 'success'
-                                            )
-                                            ->size('sm'),
+                                    TextEntry::make('service_type')
+                                        ->label('Jenis Layanan')
+                                        ->badge()
+                                        ->formatStateUsing(fn ($state) =>
+                                            $state === 'motor' ? 'Motor' : 'Mobil'
+                                        )
+                                        ->color(fn ($state) =>
+                                            $state === 'motor' ? 'info' : 'success'
+                                        )
+                                        ->size('sm'),
 
-                                        TextEntry::make('fare')
-                                            ->label('Total Tarif')
-                                            ->money('IDR', locale: 'id')
-                                            ->weight('bold')
-                                            ->color('success')
-                                            ->size('sm'),
+                                    TextEntry::make('fare')
+                                        ->label('Total Tarif')
+                                        ->money('IDR', locale: 'id')
+                                        ->weight('bold')
+                                        ->color('success')
+                                        ->size('sm'),
 
-                                        TextEntry::make('status')
-                                            ->label('Status Pesanan')
-                                            ->badge()
-                                            ->formatStateUsing(fn ($state) => match ($state) {
-                                                'menunggu' => 'Menunggu Driver',
-                                                'diterima' => 'Driver Menerima',
-                                                'menuju_penjemputan' => 'Menuju Penjemputan',
-                                                'perjalanan' => 'Dalam Perjalanan',
-                                                'selesai' => 'Selesai',
-                                                'batal', 'dibatalkan' => 'Dibatalkan',
-                                                'gagal' => 'Gagal',
-                                                default => str($state)->replace('_', ' ')->title(),
-                                            })
-                                            ->color(fn ($state) => match ($state) {
-                                                'selesai' => 'success',
-                                                'batal', 'dibatalkan', 'gagal' => 'danger',
-                                                'menunggu' => 'warning',
-                                                default => 'info',
-                                            })
-                                            ->size('sm'),
-
-                                    ]),
+                                    TextEntry::make('status')
+                                        ->label('Status Pesanan')
+                                        ->badge()
+                                        ->formatStateUsing(fn ($state) => match ($state) {
+                                            'menunggu' => 'Menunggu Driver',
+                                            'diterima' => 'Driver Menerima',
+                                            'menuju_penjemputan' => 'Menuju Penjemputan',
+                                            'perjalanan' => 'Dalam Perjalanan',
+                                            'selesai' => 'Selesai',
+                                            'batal', 'dibatalkan' => 'Dibatalkan',
+                                            'gagal' => 'Gagal',
+                                            default => str($state)->replace('_', ' ')->title(),
+                                        })
+                                        ->color(fn ($state) => match ($state) {
+                                            'selesai' => 'success',
+                                            'batal', 'dibatalkan', 'gagal' => 'danger',
+                                            'menunggu' => 'warning',
+                                            default => 'info',
+                                        })
+                                        ->size('sm'),
+                                ]),
                             ]),
 
-                        // INFORMASI PELANGGAN
                         Section::make('Informasi Pelanggan')
                             ->icon('heroicon-o-user')
                             ->compact()
                             ->schema([
-                                Grid::make(2)
-                                    ->schema([
+                                Grid::make(2)->schema([
 
-                                        TextEntry::make('customer.name')
-                                            ->label('Nama Pelanggan')
-                                            ->placeholder('-')
-                                            ->weight('medium')
-                                            ->size('sm'),
+                                    TextEntry::make('customer.name')
+                                        ->label('Nama Pelanggan')
+                                        ->placeholder('-')
+                                        ->weight('medium')
+                                        ->size('sm'),
 
-                                        TextEntry::make('customer.phone')
-                                            ->label('Nomor Telepon')
-                                            ->placeholder('-')
-                                            ->size('sm'),
-
-                                    ]),
+                                    TextEntry::make('customer.phone')
+                                        ->label('Nomor Telepon')
+                                        ->placeholder('-')
+                                        ->size('sm'),
+                                ]),
                             ]),
 
-                        // RUTE PERJALANAN
                         Section::make('Rute Perjalanan')
                             ->description('Lokasi penjemputan dan tujuan pelanggan.')
                             ->icon('heroicon-o-map-pin')
@@ -288,56 +419,51 @@ class RideOrderResource extends Resource
                                     ->size('sm')
                                     ->columnSpanFull()
                                     ->wrap(),
-
                             ]),
 
-                        // INFORMASI DRIVER
                         Section::make('Informasi Driver')
                             ->icon('heroicon-o-truck')
                             ->compact()
                             ->schema([
-                                Grid::make(2)
-                                    ->schema([
+                                Grid::make(2)->schema([
 
-                                        TextEntry::make('driverProfile.user.name')
-                                            ->label('Driver Ditugaskan')
-                                            ->placeholder('Belum ditugaskan')
-                                            ->size('sm'),
+                                    TextEntry::make('driverProfile.user.name')
+                                        ->label('Driver Ditugaskan')
+                                        ->placeholder('Belum ditugaskan')
+                                        ->size('sm'),
 
-                                        TextEntry::make('offers_count')
-                                            ->label('Jumlah Tawaran')
-                                            ->state(fn (RideOrder $record) =>
-                                                $record->offers->count() . ' tawaran'
-                                            )
-                                            ->size('sm'),
+                                    TextEntry::make('offers_count')
+                                        ->label('Jumlah Tawaran')
+                                        ->state(fn (RideOrder $record) =>
+                                            $record->offers->count() . ' tawaran'
+                                        )
+                                        ->size('sm'),
 
-                                        TextEntry::make('latest_offer_status')
-                                            ->label('Status Tawaran Terakhir')
-                                            ->state(fn (RideOrder $record) =>
-                                                match ($record->offers->first()?->status) {
-                                                    'pending' => 'Menunggu Respons',
-                                                    'accepted' => 'Diterima',
-                                                    'rejected' => 'Ditolak',
-                                                    'expired' => 'Kedaluwarsa',
-                                                    'cancelled' => 'Dibatalkan',
-                                                    default => 'Belum Ada Tawaran',
-                                                }
-                                            )
-                                            ->badge()
-                                            ->color(fn (RideOrder $record) =>
-                                                match ($record->offers->first()?->status) {
-                                                    'pending' => 'warning',
-                                                    'accepted' => 'success',
-                                                    'rejected', 'expired', 'cancelled' => 'danger',
-                                                    default => 'gray',
-                                                }
-                                            )
-                                            ->size('sm'),
-
-                                    ]),
+                                    TextEntry::make('latest_offer_status')
+                                        ->label('Status Tawaran Terakhir')
+                                        ->state(fn (RideOrder $record) =>
+                                            match ($record->offers->first()?->status) {
+                                                'pending' => 'Menunggu Respons',
+                                                'accepted' => 'Diterima',
+                                                'rejected' => 'Ditolak',
+                                                'expired' => 'Kedaluwarsa',
+                                                'cancelled' => 'Dibatalkan',
+                                                default => 'Belum Ada Tawaran',
+                                            }
+                                        )
+                                        ->badge()
+                                        ->color(fn (RideOrder $record) =>
+                                            match ($record->offers->first()?->status) {
+                                                'pending' => 'warning',
+                                                'accepted' => 'success',
+                                                'rejected', 'expired', 'cancelled' => 'danger',
+                                                default => 'gray',
+                                            }
+                                        )
+                                        ->size('sm'),
+                                ]),
                             ]),
 
-                        // RIWAYAT TAWARAN
                         Section::make('Riwayat Tawaran Driver')
                             ->icon('heroicon-o-clock')
                             ->compact()
@@ -383,10 +509,8 @@ class RideOrderResource extends Resource
                                     })
                                     ->listWithLineBreaks()
                                     ->columnSpanFull(),
-
                             ]),
 
-                        // PENUGASAN DRIVER MANUAL
                         Section::make('Penugasan Driver Manual')
                             ->description(
                                 'Pilih driver yang tersedia. Driver harus menerima tawaran sebelum pesanan ditugaskan.'
@@ -409,10 +533,12 @@ class RideOrderResource extends Resource
                                     ->helperText(
                                         'Hanya driver aktif yang tersedia dan memiliki kendaraan sesuai layanan.'
                                     ),
-
                             ]),
-
                     ])
+
+                    /*
+                     * Proses kirim tawaran driver manual.
+                     */
                     ->action(function (RideOrder $record, array $data): void {
 
                         if (empty($data['driver_profile_id'])) {
@@ -444,7 +570,7 @@ class RideOrderResource extends Resource
 
                             if ($hasPendingOffer) {
                                 throw new \RuntimeException(
-                                    'Pesanan masih memiliki tawaran aktif. Tunggu driver merespons atau sampai tawaran kedaluwarsa.'
+                                    'Pesanan masih memiliki tawaran aktif.'
                                 );
                             }
 
@@ -479,7 +605,7 @@ class RideOrderResource extends Resource
 
                             if (! $hasMatchingVehicle) {
                                 throw new \RuntimeException(
-                                    'Driver tidak memiliki kendaraan aktif yang sesuai dengan jenis layanan.'
+                                    'Driver tidak memiliki kendaraan aktif yang sesuai.'
                                 );
                             }
 
@@ -514,7 +640,6 @@ class RideOrderResource extends Resource
                                     $settings->offer_duration_minutes
                                 ),
                             ]);
-
                         }, 3);
 
                         Notification::make()
@@ -527,6 +652,7 @@ class RideOrderResource extends Resource
                     }),
 
             ], position: RecordActionsPosition::BeforeColumns)
+
             ->emptyStateHeading('Belum ada pesanan perjalanan')
             ->emptyStateDescription(
                 'Pesanan perjalanan pelanggan akan muncul di halaman ini.'
@@ -534,7 +660,7 @@ class RideOrderResource extends Resource
     }
 
     /**
-     * Memeriksa apakah pesanan masih bisa ditawarkan secara manual.
+     * Periksa apakah pesanan masih bisa menerima tawaran manual.
      */
     private static function canManuallyAssign(RideOrder $record): bool
     {
@@ -547,7 +673,7 @@ class RideOrderResource extends Resource
     }
 
     /**
-     * Mengambil daftar driver yang tersedia sesuai jenis layanan.
+     * Ambil daftar driver yang tersedia sesuai jenis layanan.
      */
     private static function availableDriverOptions(RideOrder $record): array
     {

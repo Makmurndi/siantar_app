@@ -1,4 +1,3 @@
-
 <?php
 
 use App\Http\Controllers\Api\V1\AuthController;
@@ -41,7 +40,6 @@ Route::prefix('v1')->group(function () {
 
     // =====================================================
     // ROUTE PENGGUNA YANG SUDAH LOGIN
-    // Customer, Driver, Admin, dan Owner
     // =====================================================
 
     Route::middleware('auth:sanctum')->group(function () {
@@ -114,6 +112,12 @@ Route::prefix('v1')->group(function () {
                     'rides/{rideOrder}/cancel',
                     [CustomerRideOrder::class, 'cancel']
                 );
+
+                // Tracking lokasi driver oleh pelanggan
+                Route::get(
+                    'rides/{rideOrder}/tracking',
+                    [CustomerRideOrder::class, 'tracking']
+                );
             });
 
 
@@ -179,19 +183,16 @@ Route::prefix('v1')->group(function () {
                 // TAWARAN PESANAN PERJALANAN
                 // -----------------------------------------
 
-                // Melihat tawaran yang masuk ke driver
                 Route::get(
                     'rides/offers',
                     [DriverRideOrder::class, 'offers']
                 );
 
-                // Menerima tawaran
                 Route::post(
                     'rides/offers/{offer}/accept',
                     [DriverRideOrder::class, 'acceptOffer']
                 );
 
-                // Menolak tawaran
                 Route::post(
                     'rides/offers/{offer}/reject',
                     [DriverRideOrder::class, 'rejectOffer']
@@ -225,6 +226,18 @@ Route::prefix('v1')->group(function () {
                     'rides/{rideOrder}/status',
                     [DriverRideOrder::class, 'updateStatus']
                 );
+
+                // Driver mengirim lokasi GPS
+                Route::post(
+                    'rides/{rideOrder}/location',
+                    [DriverRideOrder::class, 'updateLocation']
+                );
+
+                // Driver memilih tarif hujan
+                Route::patch(
+                    'rides/{rideOrder}/tariff/rain',
+                    [DriverRideOrder::class, 'selectRainTariff']
+                );
             });
 
 
@@ -236,23 +249,17 @@ Route::prefix('v1')->group(function () {
             ->prefix('admin')
             ->group(function () {
 
-                // -----------------------------------------
-                // PENUGASAN DRIVER PERJALANAN
-                // -----------------------------------------
-
-                // Melihat pesanan yang belum memiliki driver
+                // Penugasan driver perjalanan
                 Route::get(
                     'rides',
                     [AdminRideOrder::class, 'index']
                 );
 
-                // Melihat driver tersedia sesuai jenis layanan
                 Route::get(
                     'rides/available-drivers',
                     [AdminRideOrder::class, 'availableDrivers']
                 );
 
-                // Mengirim tawaran kepada driver pilihan
                 Route::post(
                     'rides/{rideOrder}/offer',
                     [AdminRideOrder::class, 'offerDriver']
@@ -264,8 +271,8 @@ Route::prefix('v1')->group(function () {
         // OWNER
         // =================================================
 
-        // Route API Owner akan ditambahkan setelah controller
-        // dan kebutuhan dashboard Owner diperiksa.
+        // Route API Owner akan ditambahkan setelah
+        // controller dan kebutuhan dashboard Owner diperiksa.
 
     });
 

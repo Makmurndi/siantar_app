@@ -32,4 +32,8 @@ class RideOrder extends Model
     {
         return $this->hasMany(RideOrderOffer::class);
     }
+    public function driverLocation()
+    {
+        return $this->hasOne(RideDriverLocation::class);
+    }
 }
