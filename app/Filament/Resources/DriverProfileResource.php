@@ -4,6 +4,7 @@ namespace App\Filament\Resources;
 
 use App\Filament\Resources\DriverProfileResource\Pages;
 use App\Models\DriverProfile;
+use App\Models\User;
 use BackedEnum;
 use Filament\Actions\{BulkActionGroup, DeleteAction, DeleteBulkAction, EditAction};
 use Filament\Forms\Components\{DatePicker, Hidden, Select, TextInput, Toggle};
@@ -33,20 +34,54 @@ class DriverProfileResource extends Resource
     public static function form(Schema $schema): Schema
     {
         return $schema->components([
-            Select::make('user_id')->label('Akun driver')
-                ->relationship('user', 'name', modifyQueryUsing: fn (Builder $q) => $q->where('role', 'driver'))
-                ->searchable()->preload()->required()->unique(ignoreRecord: true)
+            Select::make('user_id')
+                ->label('Akun driver')
+                ->options(fn () => User::query()
+                    ->where('role', 'driver')
+                    ->orderBy('name')
+                    ->pluck('name', 'id'))
+                ->searchable()
+                ->preload()
+                ->required()
+                ->unique(ignoreRecord: true)
                 ->createOptionForm([
                     Hidden::make('role')->default('driver'),
                     TextInput::make('name')->label('Nama')->required(),
-                    TextInput::make('phone')->label('No. HP')->tel()->required()->unique('users', 'phone'),
-                    TextInput::make('email')->email()->required()->unique('users', 'email'),
-                    TextInput::make('password')->label('Kata sandi')->password()->revealable()->required()->minLength(8),
-                ]),
-            Select::make('status')->options(DriverProfile::STATUS)->default('offline')->required(),
-            TextInput::make('license_number')->label('No. SIM')->maxLength(30),
-            DatePicker::make('license_expires_at')->label('SIM berlaku s.d.'),
-            Toggle::make('is_active')->label('Aktif')->default(true),
+                    TextInput::make('phone')->label('No. HP')
+                        ->tel()->required()->unique('users', 'phone'),
+                    TextInput::make('email')->email()
+                        ->required()->unique('users', 'email'),
+                    TextInput::make('password')->label('Kata sandi')
+                        ->password()->revealable()->required()->minLength(8),
+                ])
+                ->createOptionUsing(function (array $data): int {
+                    $user = User::create([
+                        'name' => $data['name'],
+                        'phone' => $data['phone'],
+                        'email' => $data['email'],
+                        'password' => $data['password'],
+                        'role' => 'driver',
+                        'is_active' => true,
+                    ]);
+
+                    return (int) $user->getKey();
+                }),
+
+            Select::make('status')
+                ->options(DriverProfile::STATUS)
+                ->default('offline')
+                ->required(),
+
+            TextInput::make('license_number')
+                ->label('No. SIM')
+                ->maxLength(30),
+
+            DatePicker::make('license_expires_at')
+                ->label('SIM berlaku s.d.'),
+
+            Toggle::make('is_active')
+                ->label('Aktif')
+                ->default(true),
         ])->columns(2);
     }
 
@@ -54,31 +89,69 @@ class DriverProfileResource extends Resource
     {
         return $table
             ->columns([
-                TextColumn::make('user.name')->label('Driver')->searchable()->sortable(),
-                TextColumn::make('user.phone')->label('No. HP'),
-                TextColumn::make('vehicles.plate_number')->label('Kendaraan')->listWithLineBreaks()->placeholder('-'),
-                TextColumn::make('status')->badge()
-                    ->color(fn ($state) => match ($state) { 'tersedia' => 'success', 'mengantar' => 'warning', default => 'gray' })
-                    ->formatStateUsing(fn ($state) => DriverProfile::STATUS[$state] ?? $state),
+                TextColumn::make('user.name')
+                    ->label('Driver')
+                    ->searchable()
+                    ->sortable(),
+
+                TextColumn::make('user.phone')
+                    ->label('No. HP'),
+
+                TextColumn::make('vehicles.plate_number')
+                    ->label('Kendaraan')
+                    ->listWithLineBreaks()
+                    ->placeholder('-'),
+
+                TextColumn::make('status')
+                    ->badge()
+                    ->color(fn ($state) => match ($state) {
+                        'tersedia' => 'success',
+                        'mengantar' => 'warning',
+                        default => 'gray',
+                    })
+                    ->formatStateUsing(
+                        fn ($state) => DriverProfile::STATUS[$state] ?? $state
+                    ),
+
                 TextColumn::make('average_rating')
-    ->label('Rating')
-    ->state(fn ($record) => $record?->average_rating !== null
-        ? number_format((float) $record->average_rating, 1) . ' ⭐'
-        : '-'),
-                TextColumn::make('license_expires_at')->label('SIM s.d.')->date('d M Y')
-                    ->color(fn ($state) => $state && $state->isPast() ? 'danger' : null),
-                IconColumn::make('is_active')->label('Aktif')->boolean(),
+                    ->label('Rating')
+                    ->state(fn ($record) => $record?->average_rating !== null
+                        ? number_format((float) $record->average_rating, 1) . ' ⭐'
+                        : '-'),
+
+                TextColumn::make('license_expires_at')
+                    ->label('SIM s.d.')
+                    ->date('d M Y')
+                    ->color(fn ($state) => $state && $state->isPast()
+                        ? 'danger'
+                        : null),
+
+                IconColumn::make('is_active')
+                    ->label('Aktif')
+                    ->boolean(),
             ])
             ->filters([
-                SelectFilter::make('status')->options(DriverProfile::STATUS),
-                TernaryFilter::make('is_active')->label('Aktif'),
+                SelectFilter::make('status')
+                    ->options(DriverProfile::STATUS),
+
+                TernaryFilter::make('is_active')
+                    ->label('Aktif'),
             ])
-            ->recordActions([EditAction::make(), DeleteAction::make()])
-            ->toolbarActions([BulkActionGroup::make([DeleteBulkAction::make()])]);
+            ->recordActions([
+                EditAction::make(),
+                DeleteAction::make(),
+            ])
+            ->toolbarActions([
+                BulkActionGroup::make([
+                    DeleteBulkAction::make(),
+                ]),
+            ]);
     }
 
     public static function getPages(): array
     {
-        return ['index' => Pages\ManageDriverProfiles::route('/')];
+        return [
+            'index' => Pages\ManageDriverProfiles::route('/'),
+        ];
     }
 }

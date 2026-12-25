@@ -13,7 +13,10 @@ use Illuminate\Validation\ValidationException;
 
 class AuthController extends Controller
 {
-    /** Pendaftaran khusus pelanggan. Akun driver dibuat admin lewat panel. */
+    /**
+     * Pendaftaran khusus pelanggan.
+     * Akun driver, admin, dan owner dibuat melalui panel admin.
+     */
     public function register(Request $request): JsonResponse
     {
         $data = $request->validate([
@@ -25,10 +28,15 @@ class AuthController extends Controller
         ]);
 
         $user = new User();
+
         $user->forceFill([
-            'name' => $data['name'], 'email' => $data['email'], 'phone' => $data['phone'],
-            'password' => Hash::make($data['password']), 'address' => $data['address'] ?? null,
-            'role' => 'customer', 'is_active' => true,
+            'name' => $data['name'],
+            'email' => $data['email'],
+            'phone' => $data['phone'],
+            'password' => Hash::make($data['password']),
+            'address' => $data['address'] ?? null,
+            'role' => 'customer',
+            'is_active' => true,
         ])->save();
 
         return response()->json([
@@ -37,7 +45,15 @@ class AuthController extends Controller
         ], 201);
     }
 
-    /** Login dengan email ATAU nomor HP. Dipakai aplikasi pelanggan dan aplikasi driver. */
+    /**
+     * Login menggunakan email atau nomor HP.
+     *
+     * Mendukung:
+     * - customer
+     * - driver
+     * - admin
+     * - owner
+     */
     public function login(Request $request): JsonResponse
     {
         $data = $request->validate([
@@ -46,46 +62,110 @@ class AuthController extends Controller
             'device_name' => ['nullable', 'string', 'max:100'],
         ]);
 
-        $user = User::where('email', $data['login'])->orWhere('phone', $data['login'])->first();
+        $user = User::where('email', $data['login'])
+            ->orWhere('phone', $data['login'])
+            ->first();
 
-        if (! $user || ! Hash::check($data['password'], $user->password)) {
-            throw ValidationException::withMessages(['login' => 'Email/No. HP atau kata sandi salah.']);
+        if (
+            ! $user ||
+            ! Hash::check($data['password'], $user->password)
+        ) {
+            throw ValidationException::withMessages([
+                'login' => 'Email/No. HP atau kata sandi salah.',
+            ]);
         }
-        if (! $user->is_active || ! in_array($user->role, ['customer', 'driver'], true)) {
-            abort(403, 'Akun tidak aktif atau tidak dapat memakai aplikasi ini.');
+
+        // Memeriksa status akun dan role.
+        if (
+            ! $user->is_active ||
+            ! in_array(
+                $user->role,
+                ['customer', 'driver', 'admin', 'owner'],
+                true
+            )
+        ) {
+            abort(
+                403,
+                'Akun tidak aktif atau tidak memiliki akses aplikasi.'
+            );
         }
-        if ($user->role === 'driver' && ! $user->driverProfile?->is_active) {
-            abort(403, 'Profil driver belum aktif. Hubungi admin.');
+
+        // Driver harus mempunyai profil yang aktif.
+        if (
+            $user->role === 'driver' &&
+            ! $user->driverProfile?->is_active
+        ) {
+            abort(
+                403,
+                'Profil driver belum aktif. Hubungi admin.'
+            );
         }
+
+        // Memuat profil driver dan kendaraan jika role driver.
+        $user->load('driverProfile.vehicles');
 
         return response()->json([
-            'token' => $user->createToken($data['device_name'] ?? 'mobile')->plainTextToken,
-            'user' => new UserResource($user->load('driverProfile.vehicles')),
+            'token' => $user->createToken(
+                $data['device_name'] ?? 'mobile'
+            )->plainTextToken,
+
+            'user' => new UserResource($user),
         ]);
     }
 
+    /**
+     * Logout dan menghapus token yang sedang digunakan.
+     */
     public function logout(Request $request): JsonResponse
     {
-        $request->user()->currentAccessToken()->delete();
+        $request->user()
+            ->currentAccessToken()
+            ->delete();
 
-        return response()->json(['message' => 'Berhasil keluar.']);
+        return response()->json([
+            'message' => 'Berhasil keluar.',
+        ]);
     }
 
+    /**
+     * Mengambil profil pengguna yang sedang login.
+     */
     public function me(Request $request): UserResource
     {
-        return new UserResource($request->user()->load('driverProfile.vehicles'));
+        return new UserResource(
+            $request->user()->load('driverProfile.vehicles')
+        );
     }
 
+    /**
+     * Memperbarui profil pengguna.
+     */
     public function update(Request $request): UserResource
     {
         $user = $request->user();
+
         $data = $request->validate([
             'name' => ['sometimes', 'string', 'max:100'],
-            'phone' => ['sometimes', 'string', 'max:20', Rule::unique('users', 'phone')->ignore($user->id)],
-            'address' => ['sometimes', 'nullable', 'string', 'max:500'],
+
+            'phone' => [
+                'sometimes',
+                'string',
+                'max:20',
+                Rule::unique('users', 'phone')->ignore($user->id),
+            ],
+
+            'address' => [
+                'sometimes',
+                'nullable',
+                'string',
+                'max:500',
+            ],
         ]);
+
         $user->forceFill($data)->save();
 
-        return new UserResource($user->load('driverProfile.vehicles'));
+        return new UserResource(
+            $user->load('driverProfile.vehicles')
+        );
     }
 }

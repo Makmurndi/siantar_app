@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use App\Models\RideOrderOffer;
 
 class DriverProfile extends Model
 {
@@ -19,5 +20,9 @@ class DriverProfile extends Model
     public function getAverageRatingAttribute(): float
     {
         return round((float) $this->ratings()->avg('score'), 1);
+    }
+    public function rideOrderOffers()
+    {
+        return $this->hasMany(RideOrderOffer::class);
     }
 }
