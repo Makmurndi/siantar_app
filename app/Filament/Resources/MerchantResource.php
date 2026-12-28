@@ -7,12 +7,12 @@ use App\Filament\Resources\MerchantResource\RelationManagers\ProductsRelationMan
 use App\Models\Merchant;
 use BackedEnum;
 use Filament\Actions\{DeleteAction, EditAction};
-use Filament\Forms\Components\{Textarea, TextInput, TimePicker, Toggle};
+use Filament\Forms\Components\{FileUpload, Textarea, TextInput, TimePicker, Toggle};
 use Filament\Notifications\Notification;
 use Filament\Resources\Resource;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Schema;
-use Filament\Tables\Columns\{IconColumn, TextColumn};
+use Filament\Tables\Columns\{IconColumn, ImageColumn, TextColumn};
 use Filament\Tables\Filters\TernaryFilter;
 use Filament\Tables\Table;
 use UnitEnum;
@@ -38,6 +38,9 @@ class MerchantResource extends Resource
                 TimePicker::make('opens_at')->label('Jam buka')->seconds(false),
                 TimePicker::make('closes_at')->label('Jam tutup')->seconds(false),
                 Textarea::make('address')->label('Alamat')->required()->rows(2)->columnSpanFull(),
+                TextInput::make('latitude')->label('Latitude lokasi toko')->numeric()->helperText('Koordinat toko untuk menghitung jarak rute jalan.'),
+                TextInput::make('longitude')->label('Longitude lokasi toko')->numeric()->helperText('Isi dari titik lokasi pada peta.'),
+                FileUpload::make('image')->label('Foto mitra')->image()->disk('public')->visibility('public')->directory('merchants')->imageEditor()->columnSpanFull(),
                 Toggle::make('is_active')->label('Aktif')->default(true),
             ])->columns(2)->columnSpanFull(),
         ]);
@@ -47,6 +50,7 @@ class MerchantResource extends Resource
     {
         return $table
             ->columns([
+                ImageColumn::make('image')->label('Foto')->disk('public')->circular(),
                 TextColumn::make('name')->label('Mitra')->searchable()->sortable(),
                 TextColumn::make('phone')->label('No. HP'),
                 TextColumn::make('products_count')->counts('products')->label('Jumlah menu')->sortable(),

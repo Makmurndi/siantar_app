@@ -16,6 +16,11 @@ class UserResource extends JsonResource
             'phone' => $this->phone,
             'role' => $this->role,
             'address' => $this->address,
+            'merchant' => $this->when($this->role === 'merchant' && $this->relationLoaded('merchant') && $this->merchant, fn () => [
+                'id' => $this->merchant->id,
+                'name' => $this->merchant->name,
+                'is_active' => $this->merchant->is_active,
+            ]),
             'driver' => $this->when($this->role === 'driver' && $this->relationLoaded('driverProfile') && $this->driverProfile, fn () => [
                 'id' => $this->driverProfile->id,
                 'status' => $this->driverProfile->status,

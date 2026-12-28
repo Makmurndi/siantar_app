@@ -1,0 +1,31 @@
+PEMBARUAN ADMIN SIANTARFOOD - LARAVEL API
+
+File tambahan:
+- app/Http/Controllers/Api/V1/Admin/ManagementController.php
+
+File diperbarui:
+- routes/api.php
+
+Endpoint baru (semua memerlukan auth:sanctum dan role:admin):
+- GET /api/v1/admin/orders
+- GET /api/v1/admin/orders/{order:code}
+- POST /api/v1/admin/orders/{order:code}/payments/{payment}/confirm
+- GET /api/v1/admin/drivers
+- PATCH /api/v1/admin/drivers/{driverProfile}
+- GET /api/v1/admin/customers
+- PATCH /api/v1/admin/customers/{user}
+- GET /api/v1/admin/merchants
+- PATCH /api/v1/admin/merchants/{merchant}
+
+Endpoint perjalanan yang telah tersedia tetap digunakan:
+- GET /api/v1/admin/rides
+- GET /api/v1/admin/rides/available-drivers?service_type=motor|mobil
+- POST /api/v1/admin/rides/{rideOrder}/offer
+
+Tidak ada migration atau dependency baru.
+
+Penerapan:
+1. Backup folder Laravel dan file .env.
+2. Ekstrak ZIP ini ke folder proyek Laravel yang digunakan. Jangan menghapus .env atau folder vendor yang sudah ada.
+3. Jalankan php -l pada controller baru dan routes/api.php, lalu php artisan route:list --path=api/v1/admin.
+4. Pastikan server Laravel berjalan sebelum membuka menu Admin di Flutter.

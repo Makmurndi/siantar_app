@@ -25,4 +25,9 @@ class DriverProfile extends Model
     {
         return $this->hasMany(RideOrderOffer::class);
     }
+
+    public function rideDriverLocation()
+    {
+        return $this->hasOne(RideDriverLocation::class);
+    }
 }

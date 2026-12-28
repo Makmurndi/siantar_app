@@ -35,6 +35,8 @@ class User extends Authenticatable implements FilamentUser
         return $this->role === 'admin' && $this->is_active;
     }
 
+    public function merchant() { return $this->hasOne(Merchant::class); }
+    public function merchantApplication() { return $this->hasOne(MerchantApplication::class); }
     public function driverProfile() { return $this->hasOne(DriverProfile::class); }
     public function orders() { return $this->hasMany(Order::class); }
     public function ratingsGiven() { return $this->hasMany(Rating::class); }

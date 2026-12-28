@@ -4,12 +4,34 @@ namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
 use App\Http\Resources\MerchantResource;
-use App\Models\{FoodCategory, Merchant, Tariff};
+use App\Models\{Banner, FoodCategory, Merchant, Tariff};
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 class CatalogController extends Controller
 {
+    public function banners(Request $request): JsonResponse
+    {
+        $placement = $request->query('placement', 'top');
+        abort_unless(in_array($placement, ['top', 'food'], true), 422, 'Penempatan banner tidak valid.');
+
+        $banners = Banner::visible()->where('placement', $placement)
+            ->orderBy('sort_order')->orderByDesc('id')->get();
+
+        return response()->json(['data' => $banners->map(fn (Banner $banner) => [
+            'id' => $banner->id,
+            'title' => $banner->title,
+            // Kirim URL absolut berdasarkan host API yang sedang diakses Flutter.
+            // Ini menghindari URL relatif atau APP_URL yang menunjuk host berbeda.
+            'image_url' => $request->getSchemeAndHttpHost() . '/' . ltrim(
+                (string) (parse_url(Storage::disk('public')->url($banner->image), PHP_URL_PATH) ?: Storage::disk('public')->url($banner->image)),
+                '/'
+            ),
+            'target_url' => $banner->target_url,
+        ])]);
+    }
+
     public function categories(): JsonResponse
     {
         return response()->json(['data' => FoodCategory::orderBy('name')->get(['id', 'name', 'description'])]);

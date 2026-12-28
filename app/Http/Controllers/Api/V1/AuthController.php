@@ -80,7 +80,7 @@ class AuthController extends Controller
             ! $user->is_active ||
             ! in_array(
                 $user->role,
-                ['customer', 'driver', 'admin', 'owner'],
+                ['customer', 'driver', 'merchant', 'admin', 'owner'],
                 true
             )
         ) {
@@ -101,8 +101,12 @@ class AuthController extends Controller
             );
         }
 
-        // Memuat profil driver dan kendaraan jika role driver.
-        $user->load('driverProfile.vehicles');
+        // Memuat profil sesuai role.
+        $user->load('driverProfile.vehicles', 'merchant');
+
+        if ($user->role === 'merchant' && ! $user->merchant?->is_active) {
+            abort(403, 'Toko Mitra belum aktif. Hubungi Admin.');
+        }
 
         return response()->json([
             'token' => $user->createToken(
@@ -133,7 +137,7 @@ class AuthController extends Controller
     public function me(Request $request): UserResource
     {
         return new UserResource(
-            $request->user()->load('driverProfile.vehicles')
+            $request->user()->load('driverProfile.vehicles', 'merchant')
         );
     }
 
@@ -165,7 +169,7 @@ class AuthController extends Controller
         $user->forceFill($data)->save();
 
         return new UserResource(
-            $user->load('driverProfile.vehicles')
+            $user->load('driverProfile.vehicles', 'merchant')
         );
     }
 }

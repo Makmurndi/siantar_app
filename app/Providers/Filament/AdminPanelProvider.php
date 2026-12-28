@@ -29,7 +29,7 @@ class AdminPanelProvider extends PanelProvider
             ->brandLogo(asset('logo.jpg'))
             ->brandLogoHeight('2.5rem')
             ->favicon(asset('logo.jpg'))
-            ->colors(['primary' => Color::Green])
+            ->colors(['primary' => Color::hex('#4B5D3A')])
             ->navigationGroups(['Master Data', 'Operasional', 'Keuangan'])
             // Folder yang dipindai: app/Filament/Resources, Pages, Widgets (BUKAN app/Filament/Admin/...).
             // Dashboard Analisis ada di app/Filament/Pages/Dashboard.php, jadi dashboard bawaan dilepas.

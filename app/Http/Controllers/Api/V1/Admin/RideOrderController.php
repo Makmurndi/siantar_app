@@ -56,6 +56,7 @@ class RideOrderController extends Controller
         $drivers = DriverProfile::with([
             'user',
             'vehicles',
+            'rideDriverLocation',
         ])
             ->where('is_active', true)
             ->where('status', 'tersedia')
