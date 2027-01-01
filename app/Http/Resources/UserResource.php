@@ -16,6 +16,7 @@ class UserResource extends JsonResource
             'phone' => $this->phone,
             'role' => $this->role,
             'address' => $this->address,
+            'photo_url' => $this->photo_url,
             'merchant' => $this->when($this->role === 'merchant' && $this->relationLoaded('merchant') && $this->merchant, fn () => [
                 'id' => $this->merchant->id,
                 'name' => $this->merchant->name,
@@ -24,7 +25,7 @@ class UserResource extends JsonResource
             'driver' => $this->when($this->role === 'driver' && $this->relationLoaded('driverProfile') && $this->driverProfile, fn () => [
                 'id' => $this->driverProfile->id,
                 'status' => $this->driverProfile->status,
-                'license_number' => $this->driverProfile->license_number,
+                'photo_url' => \App\Support\MediaUrl::make($this->driverProfile->photo),
                 'vehicles' => $this->driverProfile->relationLoaded('vehicles')
                     ? $this->driverProfile->vehicles->map->only(['id', 'plate_number', 'type', 'brand', 'color'])
                     : [],

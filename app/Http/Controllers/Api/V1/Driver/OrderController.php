@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api\V1\Driver;
 
 use App\Http\Controllers\Controller;
 use App\Http\Resources\OrderResource;
+use App\Models\DriverRejection;
 use App\Models\Order;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -13,10 +14,14 @@ class OrderController extends Controller
 {
     private const WITH = ['merchant', 'customer', 'driverProfile.user', 'driverProfile.vehicles', 'items', 'payments', 'statusHistories'];
 
-    /** Pesanan yang belum diambil siapa pun. */
-    public function available()
+    /** Tawaran (dari sistem atau Admin) untuk driver ini, setelah warung menerima pesanan. */
+    public function available(Request $request)
     {
-        $orders = Order::where('status', 'menunggu')->whereNull('driver_profile_id')
+        $orders = Order::where('status', 'diproses')->whereNull('driver_profile_id')
+            ->where('offered_driver_id', $request->user()->driverProfile->id)
+            ->where('offer_expires_at', '>', now())
+            // Selama masih ada pesanan berjalan, tidak ada tawaran baru.
+            ->when($request->user()->driverProfile->sedangBertugas(), fn ($q) => $q->whereRaw('1 = 0'))
             ->with(['merchant', 'items'])->oldest('id')->paginate(20);
 
         return OrderResource::collection($orders);
@@ -26,7 +31,7 @@ class OrderController extends Controller
     public function mine(Request $request)
     {
         $orders = Order::where('driver_profile_id', $request->user()->driverProfile->id)
-            ->with(['merchant', 'customer', 'items'])
+            ->with(['merchant', 'customer', 'items', 'rating'])
             ->when($request->query('status'), fn ($q, $v) => $q->where('status', $v))
             ->latest('id')->paginate(15);
 
@@ -49,12 +54,30 @@ class OrderController extends Controller
 
         DB::transaction(function () use ($order, $profile) {
             $fresh = Order::whereKey($order->id)->lockForUpdate()->first();
-            abort_unless($fresh->status === 'menunggu' && ! $fresh->driver_profile_id, 409, 'Pesanan sudah diambil driver lain.');
-            $fresh->update(['driver_profile_id' => $profile->id, 'status' => 'diproses']);
+            abort_unless($fresh->status === 'diproses' && ! $fresh->driver_profile_id
+                && (int) $fresh->offered_driver_id === (int) $profile->id
+                && $fresh->offer_expires_at?->isFuture(), 409, 'Tawaran sudah tidak berlaku.');
+            $fresh->update(['driver_profile_id' => $profile->id, 'offered_driver_id' => null, 'offer_expires_at' => null]);
             $profile->update(['status' => 'mengantar']);
         });
 
         return new OrderResource($order->refresh()->load(self::WITH));
+    }
+
+    /** Driver menolak tawaran: dicatat untuk Admin, pesanan bisa ditawarkan ke driver lain. */
+    public function reject(Request $request, Order $order)
+    {
+        $profile = $request->user()->driverProfile;
+
+        DB::transaction(function () use ($order, $profile) {
+            $fresh = Order::whereKey($order->id)->lockForUpdate()->first();
+            abort_unless($fresh->status === 'diproses' && ! $fresh->driver_profile_id
+                && (int) $fresh->offered_driver_id === (int) $profile->id, 409, 'Tawaran sudah tidak berlaku.');
+            $fresh->update(['offered_driver_id' => null, 'offer_expires_at' => null]);
+            DriverRejection::record('food', $fresh->id, $profile->id);
+        });
+
+        return response()->json(['message' => 'Pesanan ditolak.']);
     }
 
     /** diproses -> diantar -> selesai. Saat selesai, pembayaran tunai otomatis lunas dan driver kembali "tersedia". */
@@ -78,10 +101,13 @@ class OrderController extends Controller
         return new OrderResource($order->refresh()->load(self::WITH));
     }
 
-    /** Driver boleh melihat pesanan miliknya, atau pesanan yang masih menunggu. */
+    /** Driver boleh melihat pesanan miliknya, atau yang sedang ditawarkan kepadanya. */
     private function bolehLihat(Request $request, Order $order): void
     {
         $mine = $order->driver_profile_id === $request->user()->driverProfile->id;
-        abort_unless($mine || ($order->status === 'menunggu' && ! $order->driver_profile_id), 404);
+        $offered = $order->status === 'diproses' && ! $order->driver_profile_id
+            && (int) $order->offered_driver_id === (int) $request->user()->driverProfile->id
+            && $order->offer_expires_at?->isFuture();
+        abort_unless($mine || $offered, 404);
     }
 }

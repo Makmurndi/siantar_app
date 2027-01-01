@@ -35,6 +35,12 @@ class User extends Authenticatable implements FilamentUser
         return $this->role === 'admin' && $this->is_active;
     }
 
+    /** Relatif; aplikasi menggabungkannya dengan alamat server. */
+    public function getPhotoUrlAttribute(): ?string
+    {
+        return $this->photo_path ? '/api/v1/profile-photo/'.basename($this->photo_path) : null;
+    }
+
     public function merchant() { return $this->hasOne(Merchant::class); }
     public function merchantApplication() { return $this->hasOne(MerchantApplication::class); }
     public function driverProfile() { return $this->hasOne(DriverProfile::class); }

@@ -44,13 +44,13 @@ class TariffResource extends Resource
                 TextColumn::make('rate_near')->label('/km dekat')->money('IDR', locale: 'id'),
                 TextColumn::make('threshold_km')->label('Batas')->suffix(' km'),
                 TextColumn::make('rate_far')->label('/km jauh')->money('IDR', locale: 'id'),
-                TextColumn::make('example')->label('Contoh 12 km')->state(fn (Tariff $r) => $r->calculate(12))->money('IDR', locale: 'id'),
+                TextColumn::make('example')->label('Contoh 12 km')->state(fn (Tariff $record) => $record->calculate(12))->money('IDR', locale: 'id'),
                 IconColumn::make('is_active')->label('Aktif')->boolean(),
             ])
             ->recordActions([
                 Action::make('activate')->label('Aktifkan')->icon('heroicon-o-check-circle')->color('success')
-                    ->visible(fn (Tariff $r) => ! $r->is_active)->requiresConfirmation()
-                    ->action(fn (Tariff $r) => $r->update(['is_active' => true])),
+                    ->visible(fn (Tariff $record) => ! $record->is_active)->requiresConfirmation()
+                    ->action(fn (Tariff $record) => $record->update(['is_active' => true])),
                 EditAction::make(),
                 DeleteAction::make(),
             ]);

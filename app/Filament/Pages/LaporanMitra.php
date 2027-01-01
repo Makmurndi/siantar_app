@@ -49,12 +49,12 @@ class LaporanMitra extends Page implements HasTable
                 TextColumn::make('penjualan')->label('Penjualan makanan')->money('IDR', locale: 'id')->placeholder('Rp 0')->sortable(),
                 TextColumn::make('commission_percent')->label('Komisi')->suffix('%'),
                 TextColumn::make('komisi')->label('Komisi SiAntarFood')
-                    ->state(fn ($r) => 
-                        ((float) ($r->penjualan ?? 0) * (float) ($r->commission_percent ?? 0)) / 100
+                    ->state(fn ($record) => 
+                        ((float) ($record->penjualan ?? 0) * (float) ($record->commission_percent ?? 0)) / 100
 )->money('IDR', locale: 'id'),
                 TextColumn::make('setoran')->label('Setoran ke mitra')
-                    ->state(fn ($r) => 
-                        ((float) ($r->penjualan ?? 0) * (100 - (float) ($r->commission_percent ?? 0))) / 100
+                    ->state(fn ($record) => 
+                        ((float) ($record->penjualan ?? 0) * (100 - (float) ($record->commission_percent ?? 0))) / 100
 )->money('IDR', locale: 'id'),
             ])
             ->filters([$this->tanggalFilter()], layout: FiltersLayout::AboveContent)

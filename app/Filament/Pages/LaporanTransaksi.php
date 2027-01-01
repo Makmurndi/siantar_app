@@ -59,9 +59,9 @@ class LaporanTransaksi extends Page implements HasTable
                         DatePicker::make('sampai')->default(now()),
                     ])
                     ->columns(2)
-                    ->query(fn (Builder $q, array $d) => $q
-                        ->when($d['dari'] ?? null, fn ($q, $v) => $q->whereDate('created_at', '>=', $v))
-                        ->when($d['sampai'] ?? null, fn ($q, $v) => $q->whereDate('created_at', '<=', $v))),
+                    ->query(fn (Builder $query, array $data) => $query
+                        ->when($data['dari'] ?? null, fn ($q, $v) => $q->whereDate('created_at', '>=', $v))
+                        ->when($data['sampai'] ?? null, fn ($q, $v) => $q->whereDate('created_at', '<=', $v))),
                 SelectFilter::make('merchant_id')->label('Mitra')->relationship('merchant', 'name'),
                 SelectFilter::make('driver_profile_id')->label('Driver')
                     ->options(fn () => DriverProfile::with('user')->get()->pluck('user.name', 'id')),

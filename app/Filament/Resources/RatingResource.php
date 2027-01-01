@@ -3,7 +3,7 @@
 namespace App\Filament\Resources;
 
 use App\Filament\Resources\RatingResource\Pages;
-use App\Models\{DriverProfile, Rating};
+use App\Models\{DriverProfile, Merchant, Rating};
 use BackedEnum;
 use Filament\Actions\{BulkActionGroup, DeleteAction, DeleteBulkAction, EditAction};
 use Filament\Forms\Components\{Select, Textarea};
@@ -20,33 +20,37 @@ class RatingResource extends Resource
     protected static ?string $model = Rating::class;
     protected static string|BackedEnum|null $navigationIcon = 'heroicon-o-star';
     protected static string|UnitEnum|null $navigationGroup = 'Operasional';
-    protected static ?string $navigationLabel = 'Penilaian Driver';
+    protected static ?string $navigationLabel = 'Penilaian';
     protected static ?string $modelLabel = 'Penilaian';
     protected static ?string $pluralModelLabel = 'Penilaian';
     protected static ?int $navigationSort = 2;
 
     public static function getEloquentQuery(): Builder
     {
-        return parent::getEloquentQuery()->with(['order', 'customer', 'driverProfile.user']);
+        return parent::getEloquentQuery()->with(['order', 'rideOrder', 'customer', 'driverProfile.user', 'merchant']);
     }
 
     public static function form(Schema $schema): Schema
     {
         return $schema->components([
             Select::make('order_id')->label('Pesanan (selesai)')
-                ->relationship('order', 'code', modifyQueryUsing: fn (Builder $q) => $q->where('status', 'selesai'))
-                ->searchable()->preload()->required()->unique(ignoreRecord: true),
+                ->relationship('order', 'code', modifyQueryUsing: fn (Builder $query) => $query->where('status', 'selesai'))
+                ->searchable()->preload()->required(fn (?Rating $record) => ! $record?->ride_order_id)->unique(ignoreRecord: true),
             Select::make('user_id')->label('Pemberi nilai (pelanggan)')
-                ->relationship('customer', 'name', modifyQueryUsing: fn (Builder $q) => $q->where('role', 'customer'))
+                ->relationship('customer', 'name', modifyQueryUsing: fn (Builder $query) => $query->where('role', 'customer'))
                 ->searchable()->preload()->required(),
             Select::make('driver_profile_id')->label('Driver yang dinilai')
-                ->relationship('driverProfile', 'id', modifyQueryUsing: fn (Builder $q) => $q->with('user'))
-                ->getOptionLabelFromRecordUsing(fn (DriverProfile $r) => $r->user?->name)
-                ->preload()->required(),
+                ->relationship('driverProfile', 'id', modifyQueryUsing: fn (Builder $query) => $query->with('user'))
+                ->getOptionLabelFromRecordUsing(fn (DriverProfile $record) => $record->user?->name)
+                ->preload()->nullable(),
+            Select::make('merchant_id')->label('Resto yang dinilai')
+                ->relationship('merchant', 'name')->searchable()->preload()->nullable(),
             Select::make('score')->label('Nilai')
                 ->options([1 => '1 - Sangat buruk', 2 => '2 - Buruk', 3 => '3 - Cukup', 4 => '4 - Baik', 5 => '5 - Sangat baik'])
                 ->required(),
-            Textarea::make('comment')->label('Komentar')->rows(2)->columnSpanFull(),
+            Textarea::make('comment')->label('Komentar driver')->rows(2),
+            Select::make('merchant_score')->label('Nilai resto')->options([1 => '1 - Sangat buruk', 2 => '2 - Buruk', 3 => '3 - Cukup', 4 => '4 - Baik', 5 => '5 - Sangat baik'])->nullable(),
+            Textarea::make('merchant_comment')->label('Ulasan resto')->rows(2)->columnSpanFull(),
         ])->columns(2);
     }
 
@@ -55,11 +59,14 @@ class RatingResource extends Resource
         return $table
             ->defaultSort('created_at', 'desc')
             ->columns([
-                TextColumn::make('order.code')->label('Pesanan')->searchable(),
+                TextColumn::make('kode')->label('Pesanan')->state(fn (Rating $record) => $record->order?->code ?? $record->rideOrder?->code),
                 TextColumn::make('customer.name')->label('Pelanggan'),
-                TextColumn::make('driverProfile.user.name')->label('Driver'),
-                TextColumn::make('score')->label('Nilai')->formatStateUsing(fn ($state) => str_repeat('★', (int) $state) . str_repeat('☆', 5 - (int) $state))->sortable(),
-                TextColumn::make('comment')->label('Komentar')->limit(50)->placeholder('-'),
+                TextColumn::make('driverProfile.user.name')->label('Driver')->placeholder('-'),
+                TextColumn::make('merchant.name')->label('Resto')->placeholder('-'),
+                TextColumn::make('score')->label('Nilai driver')->formatStateUsing(fn ($state) => (int) $state > 0 ? str_repeat('★', (int) $state) . str_repeat('☆', 5 - (int) $state) : '-')->sortable(),
+                TextColumn::make('comment')->label('Komentar driver')->limit(50)->placeholder('-'),
+                TextColumn::make('merchant_score')->label('Nilai resto')->formatStateUsing(fn ($state) => $state ? str_repeat('★', (int) $state) . str_repeat('☆', 5 - (int) $state) : '-')->sortable(),
+                TextColumn::make('merchant_comment')->label('Ulasan resto')->limit(50)->placeholder('-'),
                 TextColumn::make('created_at')->label('Tanggal')->dateTime('d M Y')->sortable(),
             ])
             ->filters([

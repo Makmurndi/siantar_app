@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Resources\OrderResource;
 use App\Models\DriverProfile;
 use App\Models\Merchant;
+use App\Models\DriverRejection;
 use App\Models\Order;
 use App\Models\Payment;
 use App\Models\User;
@@ -46,7 +47,10 @@ class ManagementController extends Controller
             });
         }
 
-        return response()->json(['data' => $query->paginate(20)]);
+        $page = $query->paginate(20);
+        $page->getCollection()->each(fn (Order $o) => $o->setAttribute('rejected_by', DriverRejection::names('food', $o->id)));
+
+        return response()->json(['data' => $page]);
     }
 
     public function showOrder(Order $order): OrderResource

@@ -5,12 +5,13 @@ namespace App\Filament\Resources;
 use App\Filament\Resources\DriverProfileResource\Pages;
 use App\Models\DriverProfile;
 use App\Models\User;
+use App\Models\Vehicle;
 use BackedEnum;
 use Filament\Actions\{BulkActionGroup, DeleteAction, DeleteBulkAction, EditAction};
-use Filament\Forms\Components\{DatePicker, Hidden, Select, TextInput, Toggle};
+use Filament\Forms\Components\{FileUpload, Hidden, Repeater, Select, TextInput, Toggle};
 use Filament\Resources\Resource;
 use Filament\Schemas\Schema;
-use Filament\Tables\Columns\{IconColumn, TextColumn};
+use Filament\Tables\Columns\{IconColumn, ImageColumn, TextColumn};
 use Filament\Tables\Filters\{SelectFilter, TernaryFilter};
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
@@ -72,12 +73,34 @@ class DriverProfileResource extends Resource
                 ->default('offline')
                 ->required(),
 
-            TextInput::make('license_number')
-                ->label('No. SIM')
-                ->maxLength(30),
+            FileUpload::make('photo')
+                ->label('Foto driver')
+                ->image()
+                ->disk('public')
+                ->visibility('public')
+                ->directory('drivers')
+                ->maxSize(4096)
+                ->required()
+                ->columnSpanFull(),
 
-            DatePicker::make('license_expires_at')
-                ->label('SIM berlaku s.d.'),
+            Repeater::make('vehicles')
+                ->label('Kendaraan')
+                ->relationship()
+                ->schema([
+                    TextInput::make('plate_number')->label('Plat nomor')->required()->maxLength(15)
+                        ->unique(ignoreRecord: true)
+                        ->dehydrateStateUsing(fn ($state) => strtoupper($state)),
+                    TextInput::make('brand')->label('Jenis motor')->placeholder('Beat, Vario, Supra')
+                        ->datalist(['Beat', 'Vario', 'Scoopy', 'Supra', 'Revo', 'Mio', 'NMAX', 'PCX', 'Aerox'])
+                        ->required()->maxLength(50),
+                    Select::make('type')->label('Kategori')->options(Vehicle::TYPE)->default('motor')->required(),
+                    TextInput::make('color')->label('Warna')->maxLength(30),
+                ])
+                ->columns(2)
+                ->minItems(1)
+                ->defaultItems(1)
+                ->addActionLabel('Tambah kendaraan')
+                ->columnSpanFull(),
 
             Toggle::make('is_active')
                 ->label('Aktif')
@@ -89,6 +112,11 @@ class DriverProfileResource extends Resource
     {
         return $table
             ->columns([
+                ImageColumn::make('photo')
+                    ->label('Foto')
+                    ->disk('public')
+                    ->circular(),
+
                 TextColumn::make('user.name')
                     ->label('Driver')
                     ->searchable()
@@ -99,6 +127,11 @@ class DriverProfileResource extends Resource
 
                 TextColumn::make('vehicles.plate_number')
                     ->label('Kendaraan')
+                    ->listWithLineBreaks()
+                    ->placeholder('-'),
+
+                TextColumn::make('vehicles.brand')
+                    ->label('Jenis motor')
                     ->listWithLineBreaks()
                     ->placeholder('-'),
 
@@ -118,13 +151,6 @@ class DriverProfileResource extends Resource
                     ->state(fn ($record) => $record?->average_rating !== null
                         ? number_format((float) $record->average_rating, 1) . ' ⭐'
                         : '-'),
-
-                TextColumn::make('license_expires_at')
-                    ->label('SIM s.d.')
-                    ->date('d M Y')
-                    ->color(fn ($state) => $state && $state->isPast()
-                        ? 'danger'
-                        : null),
 
                 IconColumn::make('is_active')
                     ->label('Aktif')

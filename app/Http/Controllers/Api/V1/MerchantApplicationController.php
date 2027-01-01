@@ -3,7 +3,6 @@
 namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
-use App\Models\FoodProduct;
 use App\Models\Merchant;
 use App\Models\MerchantApplication;
 use Illuminate\Http\JsonResponse;
@@ -30,19 +29,11 @@ class MerchantApplicationController extends Controller
             'owner_name' => ['required', 'string', 'max:150'],
             'phone' => ['required', 'string', 'max:30'],
             'address' => ['required', 'string', 'max:1000'],
-            'description' => ['nullable', 'string', 'max:2000'],
-            'opens_at' => ['nullable', 'date_format:H:i'],
-            'closes_at' => ['nullable', 'date_format:H:i'],
+            'description' => ['required', 'string', 'max:2000'],
             'latitude' => ['required', 'numeric', 'between:-90,90'],
             'longitude' => ['required', 'numeric', 'between:-180,180'],
             'logo' => ['required', 'image', 'max:3072'],
-            'cover_image' => ['nullable', 'image', 'max:5120'],
-            'menus' => ['required', 'array', 'min:1', 'max:50'],
-            'menus.*.name' => ['required', 'string', 'max:150'],
-            'menus.*.description' => ['nullable', 'string', 'max:1000'],
-            'menus.*.price' => ['required', 'integer', 'min:1'],
-            'menus.*.food_category_id' => ['required', 'integer', 'exists:food_categories,id'],
-            'menus.*.image' => ['required', 'image', 'max:3072'],
+            'cover_image' => ['required', 'image', 'max:5120'],
         ]);
 
         $existing = MerchantApplication::where('user_id', $request->user()->id)->first();
@@ -50,21 +41,12 @@ class MerchantApplicationController extends Controller
             return response()->json(['message' => 'Pengajuan Anda masih dalam proses atau sudah disetujui.', 'data' => $existing], 422);
         }
 
-        $menuRows = $data['menus'];
-        foreach ($menuRows as $i => &$menu) {
-            if ($request->hasFile("menus.$i.image")) {
-                $menu['image'] = $request->file("menus.$i.image")->store('merchant-applications/menus', 'public');
-            }
-        }
-        unset($menu);
-
-        $payload = collect($data)->except(['menus', 'logo', 'cover_image'])->all();
-        $payload['menus'] = $menuRows;
+        $payload = collect($data)->except(['logo', 'cover_image'])->all();
         $payload['user_id'] = $request->user()->id;
         $payload['status'] = 'pending';
         $payload['admin_note'] = null;
         if ($request->hasFile('logo')) $payload['logo'] = $request->file('logo')->store('merchant-applications/logos', 'public');
-        if ($request->hasFile('cover_image')) $payload['cover_image'] = $request->file('cover_image')->store('merchant-applications/covers', 'public');
+        $payload['cover_image'] = $request->file('cover_image')->store('merchant-applications/covers', 'public');
 
         $application = MerchantApplication::updateOrCreate(['user_id' => $request->user()->id], $payload);
         return response()->json(['message' => 'Pengajuan Mitra berhasil dikirim dan menunggu verifikasi Admin.', 'data' => $application], 201);
@@ -76,10 +58,6 @@ class MerchantApplicationController extends Controller
         $rows->getCollection()->transform(function ($application) {
             $application->logo_url = $application->logo ? Storage::disk('public')->url($application->logo) : null;
             $application->cover_image_url = $application->cover_image ? Storage::disk('public')->url($application->cover_image) : null;
-            $application->menus = collect($application->menus ?? [])->map(function ($menu) {
-                $menu['image_url'] = ! empty($menu['image']) ? Storage::disk('public')->url($menu['image']) : null;
-                return $menu;
-            })->all();
             return $application;
         });
         return response()->json(['data' => $rows]);
@@ -109,8 +87,7 @@ class MerchantApplicationController extends Controller
                     'owner_name' => $application->owner_name,
                     'phone' => $application->phone,
                     'address' => $application->address,
-                    'opens_at' => $application->opens_at,
-                    'closes_at' => $application->closes_at,
+                    'description' => $application->description,
                     'latitude' => $application->latitude,
                     'longitude' => $application->longitude,
                     'image' => $application->logo,
@@ -119,18 +96,6 @@ class MerchantApplicationController extends Controller
                 ]);
                 $merchant->save();
 
-                foreach (($application->menus ?? []) as $menu) {
-                    FoodProduct::firstOrCreate(
-                        ['merchant_id' => $merchant->id, 'name' => $menu['name']],
-                        [
-                            'food_category_id' => $menu['food_category_id'],
-                            'description' => $menu['description'] ?? null,
-                            'price' => $menu['price'],
-                            'image' => $menu['image'] ?? null,
-                            'is_available' => true,
-                        ]
-                    );
-                }
 
                 // Akun menjadi akun pedagang khusus, bukan akun customer ganda.
                 $user->forceFill(['role' => 'merchant', 'is_active' => true])->save();

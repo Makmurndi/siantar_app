@@ -3,6 +3,9 @@
 namespace App\Http\Controllers\Api\V1\Driver;
 
 use App\Http\Controllers\Controller;
+use App\Events\RideLocationUpdated;
+use App\Events\RideStatusUpdated;
+use App\Models\DriverRejection;
 use App\Models\RideOrder;
 use App\Models\RideOrderOffer;
 use App\Models\RideTariff;
@@ -18,6 +21,11 @@ class RideOrderController extends Controller
      */
     public function offers(Request $request)
     {
+        // Selama masih ada pesanan berjalan, tidak ada tawaran baru.
+        if ($request->user()->driverProfile?->sedangBertugas()) {
+            return response()->json(['data' => []]);
+        }
+
         $profile = $request->user()->driverProfile;
 
         abort_unless(
@@ -102,7 +110,7 @@ class RideOrderController extends Controller
                 ->firstOrFail();
 
             abort_unless(
-                $order->status === 'menunggu' &&
+                $order->status === 'menunggu' && !$order->awaiting_payment &&
                 !$order->driver_profile_id,
                 409,
                 'Pesanan sudah diambil atau tidak tersedia.'
@@ -145,6 +153,13 @@ class RideOrderController extends Controller
                 'driverProfile.user',
             ]);
         });
+
+        broadcast(new RideStatusUpdated(
+            customerUserId: (int) $result->user_id,
+            rideOrderId: (int) $result->id,
+            rideCode: (string) $result->code,
+            status: (string) $result->status,
+        ));
 
         return response()->json([
             'message' => 'Tawaran diterima. Pesanan berhasil ditugaskan.',
@@ -216,6 +231,13 @@ class RideOrderController extends Controller
             ]
         );
 
+        broadcast(new RideLocationUpdated(
+            customerUserId: (int) $rideOrder->user_id,
+            rideOrderId: (int) $rideOrder->id,
+            latitude: (float) $location->latitude,
+            longitude: (float) $location->longitude,
+        ));
+
         return response()->json([
             'message' => 'Lokasi driver berhasil diperbarui.',
             'data' => $location,
@@ -254,6 +276,8 @@ class RideOrderController extends Controller
                 'status' => 'rejected',
                 'responded_at' => now(),
             ]);
+
+            DriverRejection::record('ride', $lockedOffer->ride_order_id, $profile->id);
         });
 
         return response()->json([
@@ -266,6 +290,11 @@ class RideOrderController extends Controller
      */
     public function available(Request $request)
     {
+        // Selama masih ada pesanan berjalan, tidak ada tawaran baru.
+        if ($request->user()->driverProfile?->sedangBertugas()) {
+            return response()->json(['data' => []]);
+        }
+
         $profile = $request->user()->driverProfile;
 
         abort_unless(
@@ -279,13 +308,40 @@ class RideOrderController extends Controller
             ->pluck('type');
 
         $orders = RideOrder::where('status', 'menunggu')
+            ->where('awaiting_payment', false)
             ->whereNull('driver_profile_id')
             ->whereIn('service_type', $types)
             ->whereDoesntHave('offers')
+            ->whereNotIn('id', DriverRejection::where('type', 'ride')
+                ->where('driver_profile_id', $profile->id)->select('order_id'))
             ->oldest()
             ->paginate(20);
 
         return response()->json(['data' => $orders]);
+    }
+
+    /**
+     * Driver menolak pesanan dari daftar "tersedia".
+     */
+    public function reject(Request $request, RideOrder $rideOrder)
+    {
+        $profile = $request->user()->driverProfile;
+
+        abort_unless(
+            $profile && $profile->is_active,
+            403,
+            'Profil driver tidak aktif.'
+        );
+
+        abort_unless(
+            $rideOrder->status === 'menunggu' && !$rideOrder->driver_profile_id,
+            409,
+            'Pesanan sudah tidak tersedia.'
+        );
+
+        DriverRejection::record('ride', $rideOrder->id, $profile->id);
+
+        return response()->json(['message' => 'Pesanan ditolak.']);
     }
 
     /**
@@ -306,7 +362,7 @@ class RideOrderController extends Controller
                 'driver_profile_id',
                 $profile->id
             )
-                ->with('customer')
+                ->with(['customer', 'rating'])
                 ->latest()
                 ->paginate(20),
         ]);
@@ -371,7 +427,7 @@ class RideOrderController extends Controller
                 ->firstOrFail();
 
             abort_unless(
-                $order->status === 'menunggu' &&
+                $order->status === 'menunggu' && !$order->awaiting_payment &&
                 !$order->driver_profile_id,
                 409,
                 'Pesanan sudah diambil driver lain.'
@@ -567,6 +623,13 @@ class RideOrderController extends Controller
                 'driverProfile.user',
             ]);
         });
+
+        broadcast(new RideStatusUpdated(
+            customerUserId: (int) $result->user_id,
+            rideOrderId: (int) $result->id,
+            rideCode: (string) $result->code,
+            status: (string) $result->status,
+        ));
 
         return response()->json([
             'message' => 'Status perjalanan diperbarui.',

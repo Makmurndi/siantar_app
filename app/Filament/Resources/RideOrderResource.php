@@ -36,6 +36,12 @@ class RideOrderResource extends Resource
     protected static ?string $recordTitleAttribute = 'code';
     protected static ?int $navigationSort = 2;
 
+    /** Digantikan oleh halaman gabungan "Manajemen Pesanan". */
+    public static function shouldRegisterNavigation(): bool
+    {
+        return false;
+    }
+
     public static function canCreate(): bool
     {
         return false;
@@ -88,7 +94,7 @@ class RideOrderResource extends Resource
     /**
      * Status yang masih dapat dibatalkan oleh admin.
      */
-    private static function canCancel(RideOrder $record): bool
+    public static function canCancel(RideOrder $record): bool
     {
         return in_array($record->status, [
             'menunggu',
@@ -101,7 +107,7 @@ class RideOrderResource extends Resource
     /**
      * Proses pembatalan pesanan.
      */
-    private static function cancelOrder(RideOrder $record): void
+    public static function cancelOrder(RideOrder $record): void
     {
         DB::transaction(function () use ($record): void {
 
@@ -545,102 +551,7 @@ class RideOrderResource extends Resource
                             return;
                         }
 
-                        $settings = RideDispatchSetting::current();
-
-                        DB::transaction(function () use ($record, $data, $settings): void {
-
-                            $order = RideOrder::query()
-                                ->whereKey($record->getKey())
-                                ->lockForUpdate()
-                                ->firstOrFail();
-
-                            if (
-                                $order->status !== 'menunggu'
-                                || $order->driver_profile_id !== null
-                            ) {
-                                throw new \RuntimeException(
-                                    'Pesanan sudah tidak tersedia untuk ditugaskan.'
-                                );
-                            }
-
-                            $hasPendingOffer = $order->offers()
-                                ->where('status', 'pending')
-                                ->where('expires_at', '>', now())
-                                ->exists();
-
-                            if ($hasPendingOffer) {
-                                throw new \RuntimeException(
-                                    'Pesanan masih memiliki tawaran aktif.'
-                                );
-                            }
-
-                            $driver = DriverProfile::query()
-                                ->whereKey($data['driver_profile_id'])
-                                ->lockForUpdate()
-                                ->firstOrFail();
-
-                            if (
-                                ! $driver->is_active
-                                || $driver->status !== 'tersedia'
-                            ) {
-                                throw new \RuntimeException(
-                                    'Driver tidak aktif atau sedang tidak tersedia.'
-                                );
-                            }
-
-                            if (
-                                ! $driver->user
-                                || ! $driver->user->is_active
-                                || $driver->user->role !== 'driver'
-                            ) {
-                                throw new \RuntimeException(
-                                    'Akun driver tidak aktif atau tidak valid.'
-                                );
-                            }
-
-                            $hasMatchingVehicle = $driver->vehicles()
-                                ->where('type', $order->service_type)
-                                ->where('status', 'aktif')
-                                ->exists();
-
-                            if (! $hasMatchingVehicle) {
-                                throw new \RuntimeException(
-                                    'Driver tidak memiliki kendaraan aktif yang sesuai.'
-                                );
-                            }
-
-                            $hasOtherPendingOffer = RideOrderOffer::query()
-                                ->where('driver_profile_id', $driver->id)
-                                ->where('status', 'pending')
-                                ->where('expires_at', '>', now())
-                                ->exists();
-
-                            if ($hasOtherPendingOffer) {
-                                throw new \RuntimeException(
-                                    'Driver sedang memiliki tawaran perjalanan lain.'
-                                );
-                            }
-
-                            $order->offers()
-                                ->where('driver_profile_id', $driver->id)
-                                ->where('status', 'pending')
-                                ->where('expires_at', '<=', now())
-                                ->update([
-                                    'status' => 'expired',
-                                    'updated_at' => now(),
-                                ]);
-
-                            RideOrderOffer::create([
-                                'ride_order_id' => $order->id,
-                                'driver_profile_id' => $driver->id,
-                                'offered_by' => auth()->id(),
-                                'source' => 'manual',
-                                'status' => 'pending',
-                                'expires_at' => now()->addMinutes(
-                                    $settings->offer_duration_minutes
-                                ),
-                            ]);
-                        }, 3);
+                        self::sendManualOffer($record, (int) $data['driver_profile_id']);
 
                         Notification::make()
                             ->title('Tawaran manual berhasil dikirim')
@@ -659,10 +570,120 @@ class RideOrderResource extends Resource
             );
     }
 
+    /** Kirim tawaran manual; driver tetap harus menekan Terima. */
+    public static function sendManualOffer(RideOrder $record, int $driverId, bool $replacePending = false): void
+    {
+        $settings = RideDispatchSetting::current();
+
+        DB::transaction(function () use ($record, $driverId, $settings, $replacePending): void {
+
+            $order = RideOrder::query()
+                ->whereKey($record->getKey())
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if (
+                $order->status !== 'menunggu'
+                || $order->driver_profile_id !== null
+            ) {
+                throw new \RuntimeException(
+                    'Pesanan sudah tidak tersedia untuk ditugaskan.'
+                );
+            }
+
+            // Admin mengganti driver: tawaran lama dibatalkan. Jika pemeriksaan
+            // di bawah gagal, transaksi dibatalkan dan tawaran lama tetap berlaku.
+            if ($replacePending) {
+                $order->offers()
+                    ->where('status', 'pending')
+                    ->update(['status' => 'cancelled', 'updated_at' => now()]);
+            }
+
+            $hasPendingOffer = $order->offers()
+                ->where('status', 'pending')
+                ->where('expires_at', '>', now())
+                ->exists();
+
+            if ($hasPendingOffer) {
+                throw new \RuntimeException(
+                    'Pesanan masih memiliki tawaran aktif.'
+                );
+            }
+
+            $driver = DriverProfile::query()
+                ->whereKey($driverId)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if (
+                ! $driver->is_active
+                || $driver->status !== 'tersedia'
+                || $driver->sedangBertugas()
+            ) {
+                throw new \RuntimeException(
+                    'Driver tidak aktif atau sedang tidak tersedia.'
+                );
+            }
+
+            if (
+                ! $driver->user
+                || ! $driver->user->is_active
+                || $driver->user->role !== 'driver'
+            ) {
+                throw new \RuntimeException(
+                    'Akun driver tidak aktif atau tidak valid.'
+                );
+            }
+
+            $hasMatchingVehicle = $driver->vehicles()
+                ->where('type', $order->service_type)
+                ->where('status', 'aktif')
+                ->exists();
+
+            if (! $hasMatchingVehicle) {
+                throw new \RuntimeException(
+                    'Driver tidak memiliki kendaraan aktif yang sesuai.'
+                );
+            }
+
+            $hasOtherPendingOffer = RideOrderOffer::query()
+                ->where('driver_profile_id', $driver->id)
+                ->where('status', 'pending')
+                ->where('expires_at', '>', now())
+                ->exists();
+
+            if ($hasOtherPendingOffer) {
+                throw new \RuntimeException(
+                    'Driver sedang memiliki tawaran perjalanan lain.'
+                );
+            }
+
+            $order->offers()
+                ->where('driver_profile_id', $driver->id)
+                ->where('status', 'pending')
+                ->where('expires_at', '<=', now())
+                ->update([
+                    'status' => 'expired',
+                    'updated_at' => now(),
+                ]);
+
+            RideOrderOffer::create([
+                'ride_order_id' => $order->id,
+                'driver_profile_id' => $driver->id,
+                'offered_by' => auth()->id(),
+                'source' => 'manual',
+                'status' => 'pending',
+                'expires_at' => now()->addMinutes(
+                    $settings->offer_duration_minutes
+                ),
+            ]);
+        }, 3);
+    }
+
     /**
      * Periksa apakah pesanan masih bisa menerima tawaran manual.
      */
-    private static function canManuallyAssign(RideOrder $record): bool
+    public static function canManuallyAssign(RideOrder $record): bool
     {
         return $record->status === 'menunggu'
             && $record->driver_profile_id === null
@@ -675,7 +696,7 @@ class RideOrderResource extends Resource
     /**
      * Ambil daftar driver yang tersedia sesuai jenis layanan.
      */
-    private static function availableDriverOptions(RideOrder $record): array
+    public static function availableDriverOptions(RideOrder $record): array
     {
         return DriverProfile::query()
             ->with(['user', 'vehicles'])

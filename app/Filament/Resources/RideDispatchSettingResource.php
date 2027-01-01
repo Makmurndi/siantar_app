@@ -71,7 +71,7 @@ class RideDispatchSettingResource extends Resource
             Toggle::make('auto_dispatch_enabled')
                 ->label('Aktifkan penugasan otomatis')
                 ->helperText(
-                    'Aktif: sistem mencari driver. Nonaktif: Admin memilih driver secara manual.'
+                    'Aktif: jika Admin belum memilih driver sampai waktu tunggu habis, sistem yang mencarikan. Admin tetap bisa memilih atau mengganti driver selama belum ada yang menerima. Nonaktif: hanya Admin yang memilih.'
                 )
                 ->default(true)
                 ->required(),
@@ -92,9 +92,9 @@ class RideDispatchSettingResource extends Resource
                         ->required(),
 
                     TextInput::make('auto_dispatch_after_minutes')
-                        ->label('Waktu tunggu sebelum pencarian otomatis')
+                        ->label('Waktu Admin memilih driver')
                         ->helperText(
-                            'Waktu dihitung sejak pesanan dibuat.'
+                            'Makanan: sejak warung menekan Terima. Ojek/mobil: sejak pesanan dibuat. Isi 0 agar sistem langsung mencari.'
                         )
                         ->numeric()
                         ->integer()

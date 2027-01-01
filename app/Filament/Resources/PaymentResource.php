@@ -29,7 +29,9 @@ class PaymentResource extends Resource
     {
         return $schema->components([
             Select::make('order_id')->label('Pesanan')->relationship('order', 'code')
-                ->searchable()->preload()->required()->live()
+                ->searchable()->preload()->live()
+                ->required(fn (?Payment $record) => ! $record?->ride_order_id)
+                ->visible(fn (?Payment $record) => ! $record?->ride_order_id)
                 ->afterStateUpdated(fn ($state, Set $set) => $set('amount', Order::find($state)?->total ?? 0)),
             Select::make('method')->label('Metode')->options(Payment::METHOD)->default('tunai')->required(),
             TextInput::make('amount')->label('Jumlah')->numeric()->prefix('Rp')->required(),
@@ -44,8 +46,13 @@ class PaymentResource extends Resource
         return $table
             ->defaultSort('created_at', 'desc')
             ->columns([
-                TextColumn::make('order.code')->label('Pesanan')->searchable(),
-                TextColumn::make('order.customer.name')->label('Pelanggan'),
+                TextColumn::make('kode')->label('Pesanan')
+                    ->state(fn (Payment $record) => $record->order?->code ?? $record->rideOrder?->code)
+                    ->searchable(query: fn ($query, string $search) => $query->where(fn ($q) => $q
+                        ->whereHas('order', fn ($o) => $o->where('code', 'like', "%{$search}%"))
+                        ->orWhereHas('rideOrder', fn ($r) => $r->where('code', 'like', "%{$search}%")))),
+                TextColumn::make('pelanggan')->label('Pelanggan')
+                    ->state(fn (Payment $record) => $record->order?->customer?->name ?? $record->rideOrder?->customer?->name),
                 TextColumn::make('method')->label('Metode')->badge()->formatStateUsing(fn ($state) => Payment::METHOD[$state] ?? $state),
                 TextColumn::make('amount')->label('Jumlah')->money('IDR', locale: 'id')->sortable(),
                 TextColumn::make('status')->badge()
@@ -56,6 +63,10 @@ class PaymentResource extends Resource
             ->filters([
                 SelectFilter::make('status')->options(Payment::STATUS),
                 SelectFilter::make('method')->label('Metode')->options(Payment::METHOD),
+                \Filament\Tables\Filters\Filter::make('perlu_refund')->label('Belum direfund (pesanan batal)')->toggle()
+                    ->query(fn ($query) => $query->where('status', 'lunas')->where('method', '!=', 'tunai')
+                        ->where(fn ($q) => $q->whereHas('order', fn ($o) => $o->where('status', 'batal'))
+                            ->orWhereHas('rideOrder', fn ($r) => $r->where('status', 'batal')))),
             ])
             ->recordActions([EditAction::make(), DeleteAction::make()])
             ->toolbarActions([BulkActionGroup::make([DeleteBulkAction::make()])]);

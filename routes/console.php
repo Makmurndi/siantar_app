@@ -13,3 +13,19 @@ Artisan::command('inspire', function () {
 Schedule::command('rides:dispatch')
     ->everyTenSeconds()
     ->withoutOverlapping();
+
+// Batas 3 menit respons warung dan pencarian driver makanan.
+Schedule::command('orders:process')
+    ->everyTenSeconds()
+    ->withoutOverlapping();
+
+// Refund otomatis untuk pesanan batal yang sudah dibayar.
+Schedule::command('payments:refund')
+    ->everyMinute()
+    ->withoutOverlapping();
+
+// Pencarian driver jastip dan batal otomatis.
+Schedule::call(fn () => app(\App\Services\JastipDispatchService::class)->process())
+    ->name('jastip:dispatch')
+    ->everyTenSeconds()
+    ->withoutOverlapping();

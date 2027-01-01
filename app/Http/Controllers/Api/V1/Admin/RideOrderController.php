@@ -3,7 +3,9 @@
 namespace App\Http\Controllers\Api\V1\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Events\RideOfferCreated;
 use App\Models\DriverProfile;
+use App\Models\DriverRejection;
 use App\Models\RideOrder;
 use App\Models\RideOrderOffer;
 use App\Models\RideDispatchSetting;
@@ -36,8 +38,11 @@ class RideOrderController extends Controller
             );
         }
 
+        $page = $query->paginate(20);
+        $page->getCollection()->each(fn (RideOrder $r) => $r->setAttribute('rejected_by', DriverRejection::names('ride', $r->id)));
+
         return response()->json([
-            'data' => $query->paginate(20),
+            'data' => $page,
         ]);
     }
 
@@ -185,6 +190,19 @@ class RideOrderController extends Controller
                 'expires_at' => now()->addMinutes($settings->offer_duration_minutes),
             ]);
         });
+
+        // Broadcast setelah transaksi selesai agar data tawaran sudah tersimpan.
+        $offer->load(['rideOrder', 'driverProfile.user']);
+        $driverUserId = $offer->driverProfile?->user?->id;
+
+        if ($driverUserId && $offer->rideOrder) {
+            broadcast(new RideOfferCreated(
+                driverUserId: (int) $driverUserId,
+                offerId: (int) $offer->id,
+                rideOrderId: (int) $offer->ride_order_id,
+                rideCode: (string) $offer->rideOrder->code,
+            ));
+        }
 
         return response()->json([
             'message' => 'Tawaran perjalanan berhasil dikirim kepada driver.',

@@ -25,6 +25,12 @@ class DispatchRideOrders extends Command
                 'updated_at' => now(),
             ]);
 
+        // Berlaku juga saat penugasan otomatis dimatikan.
+        $cancelled = RideOrder::expireOverdue();
+        if ($cancelled > 0) {
+            $this->info("{$cancelled} perjalanan dibatalkan otomatis karena tidak mendapat driver.");
+        }
+
         $settings = RideDispatchSetting::current();
 
         if (!$settings->auto_dispatch_enabled) {
@@ -39,7 +45,8 @@ class DispatchRideOrders extends Command
         $orders = RideOrder::query()
             ->where('status', 'menunggu')
             ->whereNull('driver_profile_id')
-            ->where('created_at', '<=', now()->subMinutes($settings->auto_dispatch_after_minutes))
+            ->where('awaiting_payment', false)
+            ->whereRaw('COALESCE(released_at, created_at) <= ?', [now()->subMinutes($settings->auto_dispatch_after_minutes)])
             ->oldest()
             ->limit(50)
             ->get();

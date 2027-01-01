@@ -51,6 +51,7 @@ class CustomerResource extends Resource
     {
         return $table
             ->columns([
+                \Filament\Tables\Columns\ImageColumn::make('photo_path')->label('Foto')->disk('public')->circular(),
                 TextColumn::make('name')->label('Nama')->searchable()->sortable(),
                 TextColumn::make('phone')->label('No. HP')->searchable()->copyable(),
                 TextColumn::make('email')->searchable(),

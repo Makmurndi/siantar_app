@@ -4,9 +4,11 @@ namespace App\Filament\Resources;
 
 use App\Filament\Resources\OrderResource\Pages;
 use App\Filament\Resources\OrderResource\RelationManagers\StatusHistoriesRelationManager;
-use App\Models\{DriverProfile, FoodProduct, Order};
+use App\Models\{DriverProfile, FoodProduct, Order, RideDispatchSetting};
+use Filament\Notifications\Notification;
+use Illuminate\Support\Facades\DB;
 use BackedEnum;
-use Filament\Actions\{BulkActionGroup, DeleteAction, DeleteBulkAction, EditAction};
+use Filament\Actions\{Action, BulkActionGroup, DeleteAction, DeleteBulkAction, EditAction};
 use Filament\Forms\Components\{Repeater, Select, Textarea, TextInput};
 use Filament\Resources\Resource;
 use Filament\Schemas\Components\Section;
@@ -29,6 +31,12 @@ class OrderResource extends Resource
     protected static ?string $recordTitleAttribute = 'code';
     protected static ?int $navigationSort = 1;
 
+    /** Digantikan oleh halaman gabungan "Manajemen Pesanan". */
+    public static function shouldRegisterNavigation(): bool
+    {
+        return false;
+    }
+
     public static function getEloquentQuery(): Builder
     {
         return parent::getEloquentQuery()->with(['customer', 'merchant', 'driverProfile.user']);
@@ -39,16 +47,17 @@ class OrderResource extends Resource
         return $schema->components([
             Section::make('Pesanan')->schema([
                 Select::make('user_id')->label('Pelanggan')
-                    ->relationship('customer', 'name', modifyQueryUsing: fn (Builder $q) => $q->where('role', 'customer'))
+                    ->relationship('customer', 'name', modifyQueryUsing: fn (Builder $query) => $query->where('role', 'customer'))
                     ->searchable()->preload()->required(),
                 Select::make('merchant_id')->label('Mitra')
-                    ->relationship('merchant', 'name', modifyQueryUsing: fn (Builder $q) => $q->where('is_active', true))
+                    ->relationship('merchant', 'name', modifyQueryUsing: fn (Builder $query) => $query->where('is_active', true))
                     ->searchable()->preload()->required()->live()
                     ->afterStateUpdated(fn (Set $set) => $set('items', [])),
                 Select::make('driver_profile_id')->label('Driver')
-                    ->relationship('driverProfile', 'id', modifyQueryUsing: fn (Builder $q) => $q->with('user')->where('is_active', true))
-                    ->getOptionLabelFromRecordUsing(fn (DriverProfile $r) => $r->user?->name)
-                    ->preload()->placeholder('Belum ditugaskan'),
+                    ->relationship('driverProfile', 'id', modifyQueryUsing: fn (Builder $query) => $query->with('user')->where('is_active', true))
+                    ->getOptionLabelFromRecordUsing(fn (DriverProfile $record) => $record->user?->name)
+                    ->preload()->placeholder('Belum ditugaskan')
+                    ->disabled()->helperText('Pilih driver lewat tombol Pilih Driver di Manajemen Pesanan.'),
                 Select::make('status')->options(Order::STATUS)->default('menunggu')->required(),
                 Textarea::make('delivery_address')->label('Alamat tujuan')->required()->rows(2)->columnSpanFull(),
                 TextInput::make('distance_km')->label('Jarak')->numeric()->step(0.1)->minValue(0.1)->suffix('km')->default(1)->required(),
@@ -89,7 +98,7 @@ class OrderResource extends Resource
                     })
                     ->formatStateUsing(fn ($state) => Order::STATUS[$state] ?? $state),
                 TextColumn::make('paid_state')->label('Pembayaran')->badge()
-                    ->state(fn (Order $r) => $r->total > 0 && $r->paid_amount >= $r->total ? 'Lunas' : 'Belum lunas')
+                    ->state(fn (Order $record) => $record->total > 0 && $record->paid_amount >= $record->total ? 'Lunas' : 'Belum lunas')
                     ->color(fn ($state) => $state === 'Lunas' ? 'success' : 'gray'),
             ])
             ->filters([
@@ -98,7 +107,28 @@ class OrderResource extends Resource
                 SelectFilter::make('driver_profile_id')->label('Driver')
                     ->options(fn () => DriverProfile::with('user')->get()->pluck('user.name', 'id')),
             ])
-            ->recordActions([EditAction::make(), DeleteAction::make()])
+            ->poll('10s')
+            ->recordActions([
+                // Penugasan manual: hanya saat otomatis nonaktif dan warung sudah menerima.
+                Action::make('pilihDriver')->label('Pilih Driver')->icon('heroicon-o-user-plus')
+                    ->visible(fn (Order $record) => $record->status === 'diproses' && ! $record->driver_profile_id
+                        && ! RideDispatchSetting::current()->auto_dispatch_enabled)
+                    ->schema([
+                        Select::make('driver_profile_id')->label('Driver tersedia')->required()
+                            ->options(fn () => DriverProfile::with('user')->where('is_active', true)
+                                ->where('status', 'tersedia')->get()->pluck('user.name', 'id')),
+                    ])
+                    ->action(fn (Order $record, array $data) => DB::transaction(function () use ($record, $data) {
+                        $order = Order::whereKey($record->id)->lockForUpdate()->first();
+                        $driver = DriverProfile::whereKey($data['driver_profile_id'])->lockForUpdate()->first();
+                        if ($order->status !== 'diproses' || $order->driver_profile_id || $driver?->status !== 'tersedia') {
+                            Notification::make()->title('Pesanan atau driver sudah berubah')->danger()->send();
+                            return;
+                        }
+                        $order->update(['driver_profile_id' => $driver->id, 'offered_driver_id' => null, 'offer_expires_at' => null]);
+                        $driver->update(['status' => 'mengantar']);
+                    })),
+                EditAction::make(), DeleteAction::make()])
             ->toolbarActions([BulkActionGroup::make([DeleteBulkAction::make()])]);
     }
 

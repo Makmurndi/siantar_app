@@ -37,12 +37,22 @@ class ProfileController extends Controller
 
         $orders = Order::where('driver_profile_id', $profile->id)->where('status', 'selesai')->whereBetween('created_at', [$from, $to]);
 
+        $rides = \App\Models\RideOrder::where('driver_profile_id', $profile->id)->where('status', 'selesai')->whereBetween('created_at', [$from, $to]);
+
+        $foodIncome = (int) (clone $orders)->sum('delivery_fee');
+        $rideIncome = (int) (clone $rides)->sum('fare');
+
         return response()->json([
+            'total_income' => $foodIncome + $rideIncome,
+            'food_income' => $foodIncome,
+            'ride_income' => $rideIncome,
+            'food_count' => (clone $orders)->count(),
+            'ride_count' => (clone $rides)->count(),
             'from' => $from->toDateString(),
             'to' => $to->toDateString(),
             'deliveries' => (clone $orders)->count(),
             'total_delivery_fee' => (int) (clone $orders)->sum('delivery_fee'),
-            'total_distance_km' => round((float) (clone $orders)->sum('distance_km'), 1),
+            'total_distance_km' => round((float) (clone $orders)->sum('distance_km') + (float) (clone $rides)->sum('distance_km'), 1),
             'average_rating' => $profile->ratings()->avg('score') ? round($profile->ratings()->avg('score'), 1) : null,
         ]);
     }

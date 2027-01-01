@@ -5,6 +5,7 @@ namespace App\Filament\Resources;
 use App\Filament\Resources\MerchantResource\Pages;
 use App\Filament\Resources\MerchantResource\RelationManagers\ProductsRelationManager;
 use App\Models\Merchant;
+use App\Models\MerchantApplication;
 use BackedEnum;
 use Filament\Actions\{DeleteAction, EditAction};
 use Filament\Forms\Components\{FileUpload, Textarea, TextInput, TimePicker, Toggle};
@@ -26,6 +27,24 @@ class MerchantResource extends Resource
     protected static ?string $modelLabel = 'Mitra';
     protected static ?string $pluralModelLabel = 'Mitra';
     protected static ?int $navigationSort = 4;
+
+    /** Menu ini juga aktif saat membuka tab Verifikasi UMKM. */
+    public static function getNavigationItemActiveRoutePattern(): string|array
+    {
+        return [static::getRouteBaseName() . '.*', MerchantApplicationResource::getRouteBaseName() . '.*'];
+    }
+
+    public static function getNavigationBadge(): ?string
+    {
+        $menunggu = MerchantApplication::where('status', 'pending')->count();
+
+        return $menunggu ? (string) $menunggu : null;
+    }
+
+    public static function getNavigationBadgeTooltip(): ?string
+    {
+        return 'Pengajuan UMKM menunggu verifikasi';
+    }
 
     public static function form(Schema $schema): Schema
     {
@@ -56,6 +75,11 @@ class MerchantResource extends Resource
                 TextColumn::make('products_count')->counts('products')->label('Jumlah menu')->sortable(),
                 TextColumn::make('commission_percent')->label('Komisi')->suffix('%'),
                 TextColumn::make('opens_at')->label('Buka')->time('H:i')->placeholder('-'),
+                TextColumn::make('closes_at')->label('Tutup')->time('H:i')->placeholder('-'),
+                TextColumn::make('ratings_avg_merchant_score')->avg('ratings', 'merchant_score')->label('Rating warung')
+                    ->formatStateUsing(fn ($state) => '★ ' . number_format((float) $state, 1, ',', '.'))
+                    ->description(fn (Merchant $record) => $record->ratings()->whereNotNull('merchant_score')->count() . ' penilaian')
+                    ->placeholder('Belum dinilai')->sortable(),
                 IconColumn::make('is_active')->label('Aktif')->boolean(),
             ])
             ->filters([TernaryFilter::make('is_active')->label('Aktif')])

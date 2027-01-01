@@ -34,7 +34,7 @@ class VehicleResource extends Resource
     {
         return $schema->components([
             Select::make('driver_profile_id')->label('Driver')
-                ->relationship('driverProfile', 'id', modifyQueryUsing: fn (Builder $q) => $q->with('user'))
+                ->relationship('driverProfile', 'id', modifyQueryUsing: fn (Builder $query) => $query->with('user'))
                 ->getOptionLabelFromRecordUsing(fn ($record) => $record->user?->name)
                 ->preload()->required(),
             TextInput::make('plate_number')->label('Plat nomor')->required()->maxLength(15)->unique(ignoreRecord: true)

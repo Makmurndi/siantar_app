@@ -17,8 +17,10 @@ class FoodProductResource extends JsonResource
             'name' => $this->name,
             'description' => $this->description,
             'price' => $this->price,
-            'image_url' => $this->image ? Storage::disk('public')->url($this->image) : null,
+            'image_url' => \App\Support\MediaUrl::make($this->image),
             'is_available' => (bool) $this->is_available,
+            'rating_average' => round((float) ($this->rating_average ?? 0), 1),
+            'rating_count' => (int) ($this->rating_count ?? 0),
         ];
     }
 }

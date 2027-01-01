@@ -3,9 +3,9 @@
 namespace App\Http\Controllers\Api\V1\Customer;
 
 use App\Http\Controllers\Controller;
+use App\Events\MerchantOrderCreated;
 use App\Http\Resources\OrderResource;
 use App\Models\{FoodProduct, Merchant, Order, Payment, Rating, Tariff};
-use App\Support\OpenHours;
 use App\Services\RouteDistanceService;
 use Throwable;
 use Illuminate\Http\Request;
@@ -14,12 +14,13 @@ use Illuminate\Validation\Rule;
 
 class OrderController extends Controller
 {
-    private const WITH = ['merchant', 'driverProfile.user', 'driverProfile.vehicles', 'items', 'payments', 'statusHistories', 'rating'];
+    private const WITH = ['merchant', 'driverProfile.user', 'driverProfile.vehicles', 'items.rating', 'payments', 'statusHistories', 'rating'];
 
     public function index(Request $request)
     {
+        Order::expireOverdue();
         $orders = Order::where('user_id', $request->user()->id)
-            ->with(['merchant', 'driverProfile.user', 'driverProfile.vehicles'])
+            ->with(self::WITH)
             ->when($request->query('status'), fn ($q, $v) => $q->where('status', $v))
             ->latest('id')->paginate(15);
 
@@ -28,6 +29,8 @@ class OrderController extends Controller
 
     public function show(Request $request, Order $order): OrderResource
     {
+        Order::expireOverdue();
+        $order->refresh();
         return new OrderResource($this->milik($request, $order)->load(self::WITH));
     }
 
@@ -46,7 +49,7 @@ class OrderController extends Controller
         ]);
 
         $merchant = Merchant::findOrFail($data['merchant_id']);
-        abort_unless($merchant->is_active && OpenHours::isOpen($merchant->opens_at, $merchant->closes_at), 422, 'Mitra sedang tutup.');
+        abort_unless($merchant->isOpenNow(), 422, 'Mitra sedang tutup.');
         abort_unless(Tariff::current(), 503, 'Tarif ongkir belum diatur.');
         abort_if($merchant->latitude === null || $merchant->longitude === null, 422, 'Lokasi toko belum ditentukan. Hubungi Admin/Mitra.');
         try {
@@ -76,10 +79,18 @@ class OrderController extends Controller
                 $order->items()->create(['food_product_id' => $p->id, 'name' => $p->name, 'price' => $p->price, 'quantity' => $row['quantity']]);
             }
             $order->recalculate();
+            if ($data['payment_method'] !== 'tunai') {
+                $order->update(['awaiting_payment' => true, 'merchant_deadline_at' => null]);
+            }
             $order->payments()->create(['method' => $data['payment_method'], 'amount' => $order->total, 'status' => 'belum_bayar']);
 
             return $order;
         });
+
+        // Broadcast setelah transaksi tersimpan agar Mitra langsung menerima pesanan baru.
+        if ($merchant->user_id && ! $order->awaiting_payment) {
+            MerchantOrderCreated::dispatch((int) $merchant->user_id, (int) $order->id, (string) $order->code);
+        }
 
         return (new OrderResource($order->load(self::WITH)))->response()->setStatusCode(201);
     }
@@ -120,9 +131,9 @@ class OrderController extends Controller
         $this->milik($request, $order);
         $data = $request->validate(['score' => ['required', 'integer', 'between:1,5'], 'comment' => ['nullable', 'string', 'max:500']]);
         abort_unless($order->status === 'selesai' && $order->driver_profile_id, 422, 'Hanya pesanan selesai yang bisa dinilai.');
-        abort_if($order->rating()->exists(), 409, 'Pesanan ini sudah dinilai.');
+        abort_if($order->rating()->where('score', '>', 0)->exists(), 409, 'Pesanan ini sudah dinilai.');
 
-        $order->rating()->create([
+        $order->rating()->updateOrCreate([], [
             'user_id' => $request->user()->id,
             'driver_profile_id' => $order->driver_profile_id,
             'score' => $data['score'],

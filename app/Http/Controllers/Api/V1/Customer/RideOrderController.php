@@ -31,7 +31,7 @@ class RideOrderController extends Controller
             'Pesanan tidak ditemukan.'
         );
 
-        $rideOrder->load('driverProfile.user');
+        $rideOrder->load(['driverProfile.user', 'driverProfile.vehicles']);
 
         $location = null;
 
@@ -66,6 +66,11 @@ class RideOrderController extends Controller
 
                 'driver' => $rideOrder->driverProfile ? [
                     'name' => $rideOrder->driverProfile->user?->name,
+                    'phone' => $rideOrder->driverProfile->user?->phone,
+                    'photo_url' => $rideOrder->driverProfile->photo_url,
+                    'vehicle' => $rideOrder->driverProfile->vehicles
+                        ->firstWhere('type', $rideOrder->service_type)
+                        ?->only(['plate_number', 'brand', 'color']),
                     'location' => $location ? [
                         'latitude' => (float) $location->latitude,
                         'longitude' => (float) $location->longitude,
@@ -95,13 +100,35 @@ class RideOrderController extends Controller
             'user_id',
             $request->user()->id
         )
-            ->with('driverProfile.user')
+            ->with(['driverProfile.user', 'driverProfile.vehicles', 'payments', 'rating'])
             ->latest()
             ->paginate(15);
+
+        $orders->getCollection()->each(fn ($ride) => $ride->driverProfile?->append('photo_url'));
 
         return response()->json([
             'data' => $orders,
         ]);
+    }
+
+    private function roadRoute(array $data): array
+    {
+        try {
+            $route = app(\App\Services\RouteDistanceService::class)->route(
+                (float) $data['pickup_latitude'],
+                (float) $data['pickup_longitude'],
+                (float) $data['destination_latitude'],
+                (float) $data['destination_longitude']
+            );
+        } catch (\Throwable $e) {
+            report($e);
+            abort(503, 'Rute jalan sedang tidak tersedia. Coba lagi sebentar.');
+        }
+
+        abort_if($route['distance_km'] < 0.1, 422, 'Jarak tujuan terlalu dekat.');
+        abort_if($route['distance_km'] > 150, 422, 'Jarak tujuan lebih dari 150 km.');
+
+        return $route;
     }
 
     /**
@@ -114,13 +141,13 @@ class RideOrderController extends Controller
                 'required',
                 Rule::in(['motor', 'mobil']),
             ],
-            'distance_km' => [
-                'required',
-                'numeric',
-                'min:0.1',
-                'max:150',
-            ],
+            'pickup_latitude' => ['required', 'numeric', 'between:-90,90'],
+            'pickup_longitude' => ['required', 'numeric', 'between:-180,180'],
+            'destination_latitude' => ['required', 'numeric', 'between:-90,90'],
+            'destination_longitude' => ['required', 'numeric', 'between:-180,180'],
         ]);
+
+        $route = $this->roadRoute($data);
 
         $category = $this->getAutomaticCategory();
 
@@ -143,13 +170,17 @@ class RideOrderController extends Controller
             'Harga tarif perjalanan belum diatur oleh admin.'
         );
 
-        $distance = (float) $data['distance_km'];
+        $distance = $route['distance_km'];
         $fare = $tariff->calculate($distance);
 
         return response()->json([
             'service_type' => $data['service_type'],
             'distance_km' => $distance,
+            'route' => $route['points'],
             'fare' => $fare,
+            'service_fee' => ($setting = \App\Models\ServiceFeeSetting::current())->charge(),
+            'ppn_amount' => $setting->ppn(),
+            'total_amount' => $fare + $setting->charge() + $setting->ppn(),
             'tariff' => $tariff->display_name,
             'tariff_category' => $category,
             'rate_per_km' => $tariff->rate_per_km,
@@ -204,12 +235,7 @@ class RideOrderController extends Controller
                 'between:-180,180',
             ],
 
-            'distance_km' => [
-                'required',
-                'numeric',
-                'min:0.1',
-                'max:150',
-            ],
+            'payment_method' => ['nullable', Rule::in(['tunai', 'qris', 'dana', 'ovo', 'gopay', 'transfer'])],
 
             'notes' => [
                 'nullable',
@@ -217,6 +243,9 @@ class RideOrderController extends Controller
                 'max:500',
             ],
         ]);
+
+        // Jarak dihitung server, bukan diambil dari aplikasi.
+        $data['distance_km'] = $this->roadRoute($data)['distance_km'];
 
         $order = DB::transaction(function () use (
             $data,
@@ -256,7 +285,10 @@ class RideOrderController extends Controller
 
             $fare = $tariff->calculate($distance);
 
-            return RideOrder::create($data + [
+            $method = $data['payment_method'] ?? 'tunai';
+            unset($data['payment_method']);
+
+            $ride = RideOrder::create($data + [
                 'code' => 'RIDE-' . Str::upper(Str::random(8)),
                 'user_id' => $request->user()->id,
 
@@ -269,7 +301,12 @@ class RideOrderController extends Controller
 
                 'fare' => $fare,
                 'status' => 'menunggu',
+                'awaiting_payment' => $method !== 'tunai',
             ]);
+
+            $ride->payments()->create(['method' => $method, 'amount' => $ride->total_amount, 'status' => 'belum_bayar']);
+
+            return $ride;
         });
 
         return response()->json([
@@ -297,6 +334,7 @@ class RideOrderController extends Controller
         $rideOrder->update([
             'status' => 'batal',
         ]);
+        $rideOrder->payments()->where('status', 'belum_bayar')->update(['status' => 'gagal']);
 
         return response()->json([
             'message' => 'Pesanan dibatalkan.',

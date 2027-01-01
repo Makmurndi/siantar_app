@@ -34,4 +34,9 @@ class RideOrderOffer extends Model
     {
         return $this->belongsTo(User::class, 'offered_by');
     }
+
+    protected static function booted(): void
+    {
+        static::creating(fn (self $o) => abort_if((bool) RideOrder::whereKey($o->ride_order_id)->value('awaiting_payment'), 422, 'Pesanan belum dibayar.'));
+    }
 }

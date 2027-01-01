@@ -22,7 +22,7 @@ class StatistikWidget extends BaseWidget
         $ongkir = (int) (clone $selesai)->sum('orders.delivery_fee');
         $batal = $this->orders()->where('orders.status', 'batal')->count();
         $tanpaDriver = $this->orders()->whereNull('orders.driver_profile_id')->whereIn('orders.status', ['menunggu', 'diproses'])->count();
-        $rating = Rating::whereIn('order_id', $this->orders()->select('orders.id'))->avg('score');
+        $rating = Rating::whereIn('order_id', $this->orders()->select('orders.id'))->where('score', '>', 0)->avg('score');
 
         return [
             Stat::make('Total pesanan', $semua)

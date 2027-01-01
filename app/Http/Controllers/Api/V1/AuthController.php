@@ -172,4 +172,41 @@ class AuthController extends Controller
             $user->load('driverProfile.vehicles', 'merchant')
         );
     }
+
+    /** Login/daftar pelanggan memakai ID token Google. */
+    public function google(Request $request): JsonResponse
+    {
+        $data = $request->validate(['id_token' => ['required', 'string']]);
+        $res = \Illuminate\Support\Facades\Http::get('https://oauth2.googleapis.com/tokeninfo', ['id_token' => $data['id_token']]);
+        $g = $res->json();
+
+        abort_unless(
+            $res->ok() && config('google.client_id')
+                && ($g['aud'] ?? null) === config('google.client_id')
+                && ($g['email_verified'] ?? null) === 'true',
+            401,
+            'Token Google tidak valid.'
+        );
+
+        $user = User::where('email', $g['email'])->first();
+
+        if (! $user) {
+            $user = new User();
+            $user->forceFill([
+                'name' => $g['name'] ?? $g['email'],
+                'email' => $g['email'],
+                'password' => Hash::make(\Illuminate\Support\Str::random(40)),
+                'role' => 'customer',
+                'is_active' => true,
+            ])->save();
+        }
+
+        // Akun driver, admin, dan mitra tetap masuk dengan password.
+        abort_unless($user->role === 'customer' && $user->is_active, 403, 'Akun ini tidak bisa masuk dengan Google.');
+
+        return response()->json([
+            'token' => $user->createToken('mobile')->plainTextToken,
+            'user' => new UserResource($user),
+        ]);
+    }
 }
